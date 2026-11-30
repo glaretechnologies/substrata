@@ -73,7 +73,9 @@ ISLSyntaxHighlighter::ISLSyntaxHighlighter(QTextDocument *parent)
 		keywordFormat.setFontWeight(QFont::Bold);
 		QStringList keywordPatterns;
 		keywordPatterns << "\\bNumber\\b" << "\\bBoolean\\b" << "\\bString\\b" << 
-			"\\bfunction\\b" << "\\blocal\\b" << "\\bif\\b" << "\\belse\\b" << "\\bthen\\b";
+			"\\bfunction\\b" << "\\blocal\\b" << "\\bif\\b" << "\\belse\\b" << "\\belseif\\b" << "\\bthen\\b" << "\\bend\\b" <<
+			"\\bfor\\b" << "\\bin\\b" << "\\bwhile\\b" << "\\bdo\\b" << "\\brepeat\\b" << "\\buntil\\b" << "\\bbreak\\b" << "\\bcontinue\\b" << "\\breturn\\b" <<
+			"\\band\\b" << "\\bor\\b" << "\\bnot\\b" << "\\btrue\\b" << "\\bfalse\\b" << "\\bnil\\b";
 
 		foreach (const QString &pattern, keywordPatterns) {
 			rule.pattern = QRegExp(pattern);
