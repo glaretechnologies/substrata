@@ -23,10 +23,7 @@ Generated at 2016-01-12 12:22:34 +1300
 
 
 ServerWorldState::ServerWorldState()
-:	db_dirty(false),
-	parcels(/*empty key=*/ParcelID::invalidParcelID()),
-	objects(/*empty key=*/UID::invalidUID()),
-	avatars(/*empty key=*/UID::invalidUID())
+:	db_dirty(false)
 {}
 
 

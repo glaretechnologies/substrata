@@ -20,7 +20,6 @@ WorldState::WorldState()
 	local_time_global_time_received(0),
 	correction_start_time(0),
 	correction_amount(0),
-	objects(UID::invalidUID()),
 	last_ping_send_time(0),
 	min_rtt(1.0e10),
 	received_rtt(false),
