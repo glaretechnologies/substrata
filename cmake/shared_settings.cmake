@@ -303,6 +303,8 @@ ${UTILS_DIR}/HashMap.h
 ${UTILS_DIR}/HashMapIterators.h
 ${UTILS_DIR}/HashMap2.cpp
 ${UTILS_DIR}/HashMap2.h
+${UTILS_DIR}/HashMap3.cpp
+${UTILS_DIR}/HashMap3.h
 ${UTILS_DIR}/HashMap2Iterators.h
 ${UTILS_DIR}/RuntimeCheck.cpp
 ${UTILS_DIR}/RuntimeCheck.h
