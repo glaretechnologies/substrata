@@ -219,7 +219,6 @@ GUIClient::GUIClient(const std::string& base_dir_path_, const std::string& appda
 	sent_perform_gesture_without_stop_gesture(false),
 	use_lightmaps(true),
 	cur_loading_model_lod_level(-1),
-	obs_with_scripts(/*empty val=*/WorldObjectRef()),
 	ui_hidden(false),
 	video_w(0),
 	video_h(0),
@@ -229,7 +228,6 @@ GUIClient::GUIClient(const std::string& base_dir_path_, const std::string& appda
 	only_load_most_important_obs(false),
 	last_ping_send_time(-1000),
 	gear_item_update_sender(/*send period=*/2.0),
-	active_move_to_controllers(/*empty val=*/nullptr),
 	draw_chunks(true),
 	last_create_object_token(std::numeric_limits<uint64>::max())
 {

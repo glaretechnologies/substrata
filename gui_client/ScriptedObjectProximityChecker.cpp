@@ -22,7 +22,6 @@ static void enqueueMessageToSend(ClientThread& client_thread, SocketBufferOutStr
 
 
 ScriptedObjectProximityChecker::ScriptedObjectProximityChecker()
-:	objects(/*empty_val=*/WorldObjectRef())
 {}
 
 
