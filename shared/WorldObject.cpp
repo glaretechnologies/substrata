@@ -25,6 +25,7 @@ Copyright Glare Technologies Limited 2016 -
 #include <opengl/ui/GLUITextView.h>
 #include <opengl/OpenGLEngine.h>
 #include <opengl/OpenGLMeshRenderData.h>
+#include <opengl/ParticleRenderer.h>
 #endif // GUI_CLIENT
 #include <utils/Exception.h>
 #include <utils/StringUtils.h>
@@ -91,8 +92,6 @@ WorldObject::WorldObject() noexcept
 	loading_or_loaded_model_lod_level = -10;
 	loading_or_loaded_lod_level = -10;
 	splat_handle = 0; // = GaussianSplatRenderer::invalid_handle
-	particle_emitter_handle = 0; // = ParticleRenderer::invalid_handle
-	particle_emitter_num_particles = 0;
 	is_path_controlled = false;
 	linear_vel_pending = false;
 	use_materialise_effect_on_load = false;

@@ -5035,13 +5035,12 @@ static ParticleEmitterSettings makeObjectEmitterSettings(const ParticleParams& p
 
 void GUIClient::addParticleEmitterForObject(WorldObject& ob)
 {
-	assert(ob.particle_emitter_handle == ParticleRenderer::invalid_handle);
+	assert(ob.particle_emitter.isNull());
 	if(ob.particle_params.isNull())
 		return;
 
 	const ParticleParams& params = ob.particle_params->params;
-	ob.particle_emitter_handle = opengl_engine->getParticleRenderer().addEmitter(makeObjectEmitterSettings(params, ob.pos, Quatf::fromAxisAndAngle(normalise(ob.axis), ob.angle)));
-	ob.particle_emitter_num_particles = params.num_particles;
+	ob.particle_emitter = opengl_engine->getParticleRenderer().addEmitter(makeObjectEmitterSettings(params, ob.pos, Quatf::fromAxisAndAngle(normalise(ob.axis), ob.angle)));
 }
 
 
@@ -5053,26 +5052,26 @@ void GUIClient::updateParticleEmitterForObject(WorldObject& ob)
 
 void GUIClient::updateParticleEmitterForObject(WorldObject& ob, const Vec3d& pos, const Quatf& rot)
 {
-	if(ob.particle_emitter_handle == ParticleRenderer::invalid_handle)
+	if(ob.particle_emitter.isNull())
 		return;
 
-	if(ob.particle_params.isNull() || (ob.particle_params->params.num_particles != ob.particle_emitter_num_particles))
+	if(ob.particle_params.isNull() || (ob.particle_params->params.num_particles != ob.particle_emitter->settings.num_particles))
 	{
 		// The params were removed, or num_particles changed, which ParticleRenderer can't change on an existing emitter, so re-add the emitter.
 		removeParticleEmitterForObject(ob);
 		addParticleEmitterForObject(ob);
 	}
 	else
-		opengl_engine->getParticleRenderer().updateEmitter(ob.particle_emitter_handle, makeObjectEmitterSettings(ob.particle_params->params, pos, rot));
+		opengl_engine->getParticleRenderer().updateEmitter(*ob.particle_emitter, makeObjectEmitterSettings(ob.particle_params->params, pos, rot));
 }
 
 
 void GUIClient::removeParticleEmitterForObject(WorldObject& ob)
 {
-	if(ob.particle_emitter_handle != ParticleRenderer::invalid_handle)
+	if(ob.particle_emitter.nonNull())
 	{
-		opengl_engine->getParticleRenderer().removeEmitter(ob.particle_emitter_handle);
-		ob.particle_emitter_handle = ParticleRenderer::invalid_handle;
+		opengl_engine->getParticleRenderer().removeEmitter(ob.particle_emitter);
+		ob.particle_emitter = nullptr;
 	}
 }
 

@@ -16,6 +16,7 @@ Copyright Glare Technologies Limited 2026 -
 
 class GUIClient;
 class ParticleRenderer;
+class ParticleEmitter;
 struct ParticleEmitterSettings;
 class SubstrataLuaScript;
 class WorldStateLock;
@@ -31,8 +32,9 @@ A burst attached to an object starts at the object's OpenGL transform, so that i
 physics-driven motion.
 
 Bursts are fire-and-forget: ParticleRenderer removes each one itself once its particles have died, and they aren't
-removed with the script that emitted them, so that e.g. an object can explode and delete itself.  Their handles are
-kept only so that removeAllEmitters() can remove bursts still running when the world is left.
+removed with the script that emitted them, so that e.g. an object can explode and delete itself.  References to them
+are kept only so that removeAllEmitters() can remove bursts still running when the world is left, and are dropped by
+think() once the renderer has removed the burst.
 =====================================================================*/
 class LuaScriptParticles : public RefCounted
 {
@@ -54,7 +56,7 @@ public:
 
 	void removeAllEmitters(); // Removes running bursts.
 
-	// Forgets bursts that ParticleRenderer has removed.
+	// Drops references to bursts that ParticleRenderer has removed, so their GPU buffers are freed.
 	void think();
 
 	// Converts params to the ParticleRenderer's settings for an emitter at pos.  Also used for particle emitter objects, see GUIClient::updateParticleEmitterForObject().
@@ -67,6 +69,6 @@ private:
 	bool getAttachedPos(UID ob_uid, const Vec3f& offset, WorldStateLock& world_state_lock, Vec3d& pos_out); // Returns false if the object doesn't exist.
 
 	GUIClient* gui_client;
-	std::vector<uint64> burst_handles; // ParticleRenderer handles of bursts that may still be running.
+	std::vector<Reference<ParticleEmitter>> bursts; // Bursts that may still be running.
 };
 typedef Reference<LuaScriptParticles> LuaScriptParticlesRef;

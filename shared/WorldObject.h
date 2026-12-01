@@ -32,6 +32,7 @@ Copyright Glare Technologies Limited 2016 -
 #include <set>
 #include <new>
 struct GLObject;
+class ParticleEmitter;
 struct GLLight;
 class PhysicsObject;
 class RandomAccessInStream;
@@ -532,10 +533,8 @@ public:
 	// Declared as uint64 rather than GaussianSplatRenderer::Handle to avoid pulling the opengl headers into this shared header.
 	uint64 splat_handle;
 
-	// For ObjectType_ParticleEmitter objects: the ParticleRenderer::Handle for this object's emitter, or 0 (ParticleRenderer::invalid_handle) if none.
-	// Declared as uint64 rather than ParticleRenderer::Handle to avoid pulling the opengl headers into this shared header.
-	uint64 particle_emitter_handle;
-	int particle_emitter_num_particles; // The num_particles the emitter was added with.  ParticleRenderer can't change it on an existing emitter, so the emitter is re-added when it changes.
+	// For ObjectType_ParticleEmitter objects: this object's emitter in the ParticleRenderer, or null if none.
+	Reference<ParticleEmitter> particle_emitter;
 
 	Reference<GLObject> edit_aabb; // Visualisation of the object bounding box, for editing, for decal objects etc.
 

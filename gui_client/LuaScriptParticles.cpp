@@ -130,7 +130,7 @@ void LuaScriptParticles::emitBurst(SubstrataLuaScript* sub_lua_script, const Par
 	if(totalParticleLimitReached(sub_lua_script, params.num_particles, "emitParticles()"))
 		return;
 
-	burst_handles.push_back(renderer().addEmitter(makeEmitterSettings(params, burst_pos, /*burst=*/true))); // ParticleRenderer removes the burst when its particles have died.
+	bursts.push_back(renderer().addEmitter(makeEmitterSettings(params, burst_pos, /*burst=*/true))); // ParticleRenderer removes the burst when its particles have died.
 }
 
 
@@ -144,7 +144,7 @@ void LuaScriptParticles::emitBurstFromServer(const ParticleParams& params, const
 	if(totalParticleLimitReached(params.num_particles))
 		return;
 
-	burst_handles.push_back(renderer().addEmitter(makeEmitterSettings(params, burst_pos, /*burst=*/true))); // ParticleRenderer removes the burst when its particles have died.
+	bursts.push_back(renderer().addEmitter(makeEmitterSettings(params, burst_pos, /*burst=*/true))); // ParticleRenderer removes the burst when its particles have died.
 }
 
 
@@ -152,22 +152,22 @@ void LuaScriptParticles::removeAllEmitters()
 {
 	if(gui_client->opengl_engine)
 	{
-		for(size_t i=0; i<burst_handles.size(); ++i)
-			renderer().removeEmitter(burst_handles[i]); // Returns false, harmlessly, for bursts that have already finished.  Handles aren't reused.
+		for(size_t i=0; i<bursts.size(); ++i)
+			renderer().removeEmitter(bursts[i]); // Returns false, harmlessly, for bursts that have already finished.
 	}
-	burst_handles.clear();
+	bursts.clear();
 }
 
 
 void LuaScriptParticles::think()
 {
-	// Forget bursts that ParticleRenderer has removed, so that burst_handles stays small.
-	for(size_t i=0; i<burst_handles.size(); )
+	// Drop bursts that ParticleRenderer has removed, so that their GPU buffers are freed and bursts stays small.
+	for(size_t i=0; i<bursts.size(); )
 	{
-		if(!renderer().isValidHandle(burst_handles[i]))
+		if(bursts[i]->removed)
 		{
-			burst_handles[i] = burst_handles.back();
-			burst_handles.pop_back();
+			bursts[i] = bursts.back();
+			bursts.pop_back();
 		}
 		else
 			++i;
