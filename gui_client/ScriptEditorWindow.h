@@ -56,6 +56,10 @@ private:
 	virtual void keyPressEvent(QKeyEvent* event);
 	virtual void closeEvent(QCloseEvent* event);
 	virtual void mouseDoubleClickEvent(QMouseEvent *e);
+	virtual bool eventFilter(QObject* watched, QEvent* event) override;
+
+	// If indent is true, adds a leading tab to each line that the selection in shaderEdit touches.  Otherwise removes a leading tab (or up to 4 leading spaces) from each of them.
+	void changeIndentOfSelectedLines(bool indent);
 
 	QTimer* emit_shader_changed_timer;
 	QTimer* syntax_highlight_timer;

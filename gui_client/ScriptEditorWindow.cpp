@@ -26,6 +26,10 @@ Copyright Glare Technologies Limited 2019 -
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QColorDialog>
 #include <QtGui/QCloseEvent>
+#include <QtGui/QKeyEvent>
+#include <QtGui/QTextBlock>
+#include <QtGui/QTextCursor>
+#include <QtGui/QTextDocument>
 #include <QtWidgets/QMessageBox>
 #include <QtCore/QSettings>
 #include <qt/QtUtils.h>
@@ -78,6 +82,8 @@ ScriptEditorWindow::ScriptEditorWindow(QWidget* parent, std::string base_dir_pat
 
 
 	highlighter = new ISLSyntaxHighlighter(shaderEdit->document());
+
+	shaderEdit->installEventFilter(this); // For Tab with a selection, see eventFilter().
 
 	int tab_size = this->shaderEdit->fontMetrics().horizontalAdvance("eval");
 	this->shaderEdit->setTabStopDistance(tab_size);
@@ -254,6 +260,90 @@ void ScriptEditorWindow::keyPressEvent(QKeyEvent* event)
 		this->close();
 	}
 	else QMainWindow::keyPressEvent(event);
+}
+
+
+// In shaderEdit:
+// * Pressing Tab while text is selected indents the selected lines, instead of replacing the selection with a tab.
+// * Pressing Shift+Tab unindents the selected lines, or the cursor's line if nothing is selected.
+bool ScriptEditorWindow::eventFilter(QObject* watched, QEvent* event)
+{
+	if(watched == shaderEdit && event->type() == QEvent::KeyPress && !shaderEdit->isReadOnly())
+	{
+		const QKeyEvent* key_event = static_cast<const QKeyEvent*>(event);
+		if(key_event->key() == Qt::Key_Tab && key_event->modifiers() == Qt::NoModifier && shaderEdit->textCursor().hasSelection())
+		{
+			changeIndentOfSelectedLines(/*indent=*/true);
+			return true; // Event handled, don't pass it on to shaderEdit.
+		}
+		if(key_event->key() == Qt::Key_Backtab && key_event->modifiers() == Qt::ShiftModifier) // Shift+Tab gives Key_Backtab.
+		{
+			changeIndentOfSelectedLines(/*indent=*/false);
+			return true; // Event handled, don't pass it on to shaderEdit.
+		}
+	}
+
+	return QMainWindow::eventFilter(watched, event);
+}
+
+
+void ScriptEditorWindow::changeIndentOfSelectedLines(bool indent)
+{
+	QTextDocument* doc = shaderEdit->document();
+	QTextCursor cursor = shaderEdit->textCursor();
+
+	const bool had_selection = cursor.hasSelection();
+	const int sel_start = cursor.selectionStart();
+	const int sel_end   = cursor.selectionEnd();
+
+	const int first_line = doc->findBlock(sel_start).blockNumber();
+	int last_line = doc->findBlock(sel_end).blockNumber();
+
+	// If the selection ends at the start of a line, as it does when whole lines are selected by dragging down to the start of the next line, that line isn't changed.
+	const bool sel_ends_at_line_start = (last_line > first_line) && (sel_end == doc->findBlockByNumber(last_line).position());
+	if(sel_ends_at_line_start)
+		last_line--;
+
+	cursor.beginEditBlock(); // Make the change a single undo step.
+	for(int line = first_line; line <= last_line; ++line)
+	{
+		const QTextBlock block = doc->findBlockByNumber(line);
+		if(indent)
+		{
+			cursor.setPosition(block.position());
+			cursor.insertText("\t");
+		}
+		else
+		{
+			// Remove a leading tab, or if the line starts with spaces, up to 4 of them.
+			const QString text = block.text();
+			int num_to_remove = 0;
+			if(text.startsWith('\t'))
+				num_to_remove = 1;
+			else
+				while(num_to_remove < 4 && num_to_remove < text.size() && text[num_to_remove] == ' ')
+					num_to_remove++;
+
+			if(num_to_remove > 0)
+			{
+				cursor.setPosition(block.position());
+				cursor.setPosition(block.position() + num_to_remove, QTextCursor::KeepAnchor);
+				cursor.removeSelectedText();
+			}
+		}
+	}
+	cursor.endEditBlock();
+
+	// With no selection (Shift+Tab on the cursor's line), shaderEdit's cursor has been moved along with the text, so leave it where it is.
+	if(!had_selection)
+		return;
+
+	// Select the changed lines: from the start of the first line, to the end of the last line (or the start of the following line, if the selection ended there).
+	const QTextBlock last_block = doc->findBlockByNumber(last_line);
+	const int new_sel_end = sel_ends_at_line_start ? last_block.next().position() : (last_block.position() + last_block.length() - 1); // length() includes the line separator.
+	cursor.setPosition(doc->findBlockByNumber(first_line).position());
+	cursor.setPosition(new_sel_end, QTextCursor::KeepAnchor);
+	shaderEdit->setTextCursor(cursor);
 }
 
 
