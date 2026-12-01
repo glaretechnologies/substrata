@@ -56,6 +56,7 @@ Copyright Glare Technologies Limited 2023 -
 #include <utils/HashMap.h>
 #include <utils/HashMap3.h>
 #include <utils/FastIterMap.h>
+#include <utils/LinearIterSet.h>
 #include <lua/LuaTests.h>
 #include <lua/LuaUtils.h>
 #include <lua/LuaSerialisation.h>
@@ -117,7 +118,9 @@ void ServerTestSuite::test()
 
 	Timer timer;
 
+	runTest([&]() { glare::testLinearIterSet();											});
 	runTest([&]() { glare::testFastIterMap();											});
+	runTest([&]() { testHashMap();														});
 	runTest([&]() { testHashMap3();														});
 	runTest([&]() { StringBuilder::test();												});
 	runTest([&]() { SmallVectorTest::test();											});
@@ -138,7 +141,6 @@ void ServerTestSuite::test()
 	runTest([&]() { TimeStamp::test();													});
 	runTest([&]() { SubEvent::test();													});
 	runTest([&]() { RateLimiter::test();												});
-	runTest([&]() { testHashMap();														});
 	runTest([&]() { doArrayRefTests();													});
 	runTest([&]() { URL::test();														});
 	runTest([&]() { ReferenceTest::run();												});
