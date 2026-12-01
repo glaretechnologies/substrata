@@ -17,7 +17,7 @@ Copyright Glare Technologies Limited 2024 -
 #include <utils/WeakRefCounted.h>
 #include <utils/UniqueRef.h>
 #include <utils/string_view.h>
-#include <map>
+#include <unordered_map>
 #include <memory>
 #include <set>
 class SubstrataLuaVM;
@@ -176,7 +176,7 @@ public:
 	// onDestroyed callbacks passed to createObject() by this script, keyed by the created object's UID.  Freed when called, or when this script is destroyed,
 	// so a script that is reloaded or destroyed before its objects are removed doesn't get their callbacks.  The number of entries is bounded by the
 	// per-user ephemeral object limit.
-	std::map<UID, LuaVM::LuaValueRef> on_destroyed_callbacks;
+	std::unordered_map<UID, LuaVM::LuaValueRef, UIDHasher> on_destroyed_callbacks;
 #endif
 	RateLimiter emit_particles_rate_limiter; // Limits how often this script can emit particle bursts with emitParticles().  On the server, how often it can broadcast ScriptEmitParticleBurst messages.
 	RateLimiter warning_rate_limiter; // Limits how often warnings are printed.
