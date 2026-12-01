@@ -102,6 +102,7 @@ class OpenGLUploadThread;
 class AnimatedTextureManager;
 class MiniMap;
 class LuaScriptUI;
+class LuaScriptParticles;
 class ScriptMessageUI;
 class GaussianSplatRenderer;
 class GaussianSplatData;
@@ -484,6 +485,12 @@ public:
 	// registered splat cloud, so it's safe (and cheap) to call alongside the opengl_engine_ob transform updates.
 	void updateSplatObjectTransform(WorldObject& ob);
 	void updateSplatObjectTransform(WorldObject& ob, const Vec4f& pos_ws, const Quatf& rot_ws);
+
+	// For ObjectType_ParticleEmitter objects.  The emitter is at the object's position, and the particle velocity is in object space.
+	void addParticleEmitterForObject(WorldObject& ob); // Adds the object's emitter to the particle renderer.  Does nothing if the object has no particle_params.
+	void updateParticleEmitterForObject(WorldObject& ob); // Passes the object's current transform and particle_params to its emitter.  Does nothing if the object has no emitter.
+	void updateParticleEmitterForObject(WorldObject& ob, const Vec3d& pos, const Quatf& rot); // As above, with the object at pos with rotation rot, e.g. an interpolated transform.
+	void removeParticleEmitterForObject(WorldObject& ob); // Does nothing if the object has no emitter.
 	void recreateTextGraphicsAndPhysicsObs(WorldObject* ob);
 
 	void swapInLoadedLODChunkGraphics(LODChunk* chunk) REQUIRES(world_state->mutex);
@@ -654,6 +661,8 @@ public:
 
 	Reference<OpenGLMeshRenderData> seat_opengl_mesh;
 	PhysicsShape seat_shape;
+	Reference<OpenGLMeshRenderData> particle_emitter_marker_opengl_mesh;
+	PhysicsShape particle_emitter_marker_shape;
 
 	Reference<OpenGLMeshRenderData> portal_opengl_mesh;
 	PhysicsShape portal_shape;
@@ -820,6 +829,7 @@ public:
 	Reference<GearInventoryUI> gear_inventory_ui;
 	Reference<MiniMap> minimap;
 	Reference<LuaScriptUI> lua_script_ui; // UI widgets created by Lua scripts.
+	Reference<LuaScriptParticles> lua_script_particles; // Particle emitters created by Lua scripts.
 	Reference<ScriptMessageUI> script_message_ui; // Messages shown by Lua scripts with showMessageToUser().
 
 	bool running_destructor;

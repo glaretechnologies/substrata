@@ -1202,6 +1202,18 @@
     </widget>
    </item>
    <item>
+    <widget class="QGroupBox" name="particleEmitterGroupBox">
+     <property name="title">
+      <string>Particle Emitter</string>
+     </property>
+     <layout class="QVBoxLayout" name="particleEmitterVerticalLayout">
+      <item>
+       <widget class="ParticleParamsEditor" name="particleParamsEditor" native="true"/>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
     <spacer name="bottomSpacer">
      <property name="orientation">
       <enum>Qt::Vertical</enum>
@@ -1225,6 +1237,11 @@
    <extends>QWidget</extends>
    <header>MaterialEditor.h</header>
    <container>1</container>
+  </customwidget>
+  <customwidget>
+   <class>ParticleParamsEditor</class>
+   <extends>QWidget</extends>
+   <header>ParticleParamsEditor.h</header>
   </customwidget>
   <customwidget>
    <class>FileSelectWidget</class>

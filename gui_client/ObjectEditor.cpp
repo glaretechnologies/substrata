@@ -1,6 +1,7 @@
 #include "ObjectEditor.h"
 
 
+#include "../shared/ParticleParams.h"
 #include "../dll/include/IndigoMesh.h"
 #include "../indigo/TextureServer.h"
 #include "../indigo/globals.h"
@@ -124,6 +125,8 @@ ObjectEditor::ObjectEditor(QWidget *parent)
 	connect(this->upperArmAngleDoubleSpinBox,	SIGNAL(valueChanged(double)),	this, SIGNAL(objectChanged()));
 	connect(this->lowerArmAngleDoubleSpinBox,	SIGNAL(valueChanged(double)),	this, SIGNAL(objectChanged()));
 
+	connect(this->particleParamsEditor,			SIGNAL(paramsChanged()),		this, SIGNAL(objectChanged()));
+
 
 	this->volumeDoubleSpinBox->setMaximum(DEFAULT_MAX_VOLUME);
 	this->volumeDoubleSpinBox->setSliderMaximum(SLIDER_MAX_VOLUME);
@@ -178,6 +181,7 @@ void ObjectEditor::updateInfoLabel(const WorldObject& ob)
 	case WorldObject::ObjectType_GearItem: ob_type = "Gear Item"; break;
 	case WorldObject::ObjectType_Splat: ob_type = "Gaussian Splat"; break;
 	case WorldObject::ObjectType_Group: ob_type = "Object Group"; break;
+	case WorldObject::ObjectType_ParticleEmitter: ob_type = "Particle Emitter"; break;
 	}
 
 	std::string info_text = ob_type + " (UID: " + ob.uid.toString() + "), \ncreated by '" + creator_name + "' " + ob.created_time.timeAgoDescription();
@@ -405,6 +409,19 @@ void ObjectEditor::setFromObject(const WorldObject& ob, int selected_mat_index_,
 		this->physicsSettingsGroupBox->hide();
 		this->videoGroupBox->hide();
 	}
+	else if(ob.object_type == WorldObject::ObjectType_ParticleEmitter)
+	{
+		// Particle emitters have no model, materials or physics.
+		this->materialsGroupBox->hide();
+		this->lightmapGroupBox->hide();
+		this->modelLabel->hide();
+		this->modelFileSelectWidget->hide();
+		this->spotlightGroupBox->hide();
+		this->seatGroupBox->hide();
+		this->audioGroupBox->show();
+		this->physicsSettingsGroupBox->hide();
+		this->videoGroupBox->hide();
+	}
 	else
 	{
 		this->materialsGroupBox->show();
@@ -417,6 +434,8 @@ void ObjectEditor::setFromObject(const WorldObject& ob, int selected_mat_index_,
 		this->physicsSettingsGroupBox->show();
 		this->videoGroupBox->hide();
 	}
+
+	this->particleEmitterGroupBox->setVisible(ob.object_type == WorldObject::ObjectType_ParticleEmitter);
 
 	if(ob.object_type != WorldObject::ObjectType_Hypercard)
 	{
@@ -456,6 +475,10 @@ void ObjectEditor::setFromObject(const WorldObject& ob, int selected_mat_index_,
 		SignalBlocker::setValue(this->upperArmAngleDoubleSpinBox, ob.type_data.seat_data.upper_arm_angle);
 		SignalBlocker::setValue(this->lowerArmAngleDoubleSpinBox, ob.type_data.seat_data.lower_arm_angle);
 	}
+
+	// For particle emitter:
+	if(ob.object_type == WorldObject::ObjectType_ParticleEmitter)
+		this->particleParamsEditor->setFromParams(ob.particle_params.nonNull() ? ob.particle_params->params : ParticleParams());
 
 
 	//this->targetURLLabel->setVisible(ob.object_type == WorldObject::ObjectType_Hypercard);
@@ -579,7 +602,8 @@ void ObjectEditor::toObject(WorldObject& ob_out)
 	BitUtils::setOrZeroBit(ob_out.flags, WorldObject::AUDIO_AUTOPLAY, this->audioAutoplayCheckBox->isChecked());
 	BitUtils::setOrZeroBit(ob_out.flags, WorldObject::AUDIO_LOOP,     this->audioLoopCheckBox    ->isChecked());
 
-	if(ob_out.object_type != WorldObject::ObjectType_Hypercard) // Don't store materials for hypercards. (doesn't use them, and matEditor may have old/invalid data)
+	// Don't store materials for hypercards and particle emitters. (they don't use them, and matEditor may have old/invalid data)
+	if(ob_out.object_type != WorldObject::ObjectType_Hypercard && ob_out.object_type != WorldObject::ObjectType_ParticleEmitter)
 	{
 		if(selected_mat_index >= (int)cloned_materials.size())
 		{
@@ -632,6 +656,15 @@ void ObjectEditor::toObject(WorldObject& ob_out)
 		ob_out.type_data.seat_data.lower_leg_angle = (float)this->lowerLegAngleDoubleSpinBox->value();
 		ob_out.type_data.seat_data.upper_arm_angle = (float)this->upperArmAngleDoubleSpinBox->value();
 		ob_out.type_data.seat_data.lower_arm_angle = (float)this->lowerArmAngleDoubleSpinBox->value();
+	}
+
+	// For particle emitter:
+	if(ob_out.object_type == WorldObject::ObjectType_ParticleEmitter)
+	{
+		// Make a new SharedParticleParams rather than changing the existing one, which may be shared with other copies of the object.
+		Reference<SharedParticleParams> new_params = new SharedParticleParams();
+		this->particleParamsEditor->toParams(new_params->params);
+		ob_out.particle_params = new_params;
 	}
 
 	const URLString new_audio_source_url = toURLString(QtUtils::toStdString(this->audioFileWidget->filename()));
@@ -748,6 +781,7 @@ void ObjectEditor::setControlsEditable(bool editable)
 	this->sensorCheckBox->setEnabled(editable);
 
 	this->matEditor->setControlsEditable(editable);
+	this->particleParamsEditor->setControlsEditable(editable);
 
 	// The edit script button stays enabled, so the script can be viewed in a script editor window, which is read-only if !editable.
 	this->editScriptPushButton->setText(editable ? "Edit" : "View");

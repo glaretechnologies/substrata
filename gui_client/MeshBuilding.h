@@ -52,6 +52,9 @@ public:
 
 	static MeshBuildingResults makeWedgeMesh(const std::string& base_dir_path, VertexBufferAllocator& allocator);
 
+	// A small cylinder marking the position of a particle emitter object, so it can be seen and clicked on.
+	static MeshBuildingResults makeParticleEmitterMarkerMesh(VertexBufferAllocator& allocator);
+
 	static Reference<Indigo::Mesh> makeUnitCubeIndigoMesh();
 
 	static PhysicsShape makeUnitCubePhysicsShape(VertexBufferAllocator& allocator);

@@ -48,6 +48,7 @@ Copyright Glare Technologies Limited 2024 -
 #include "JoltUtils.h"
 #include "MiniMap.h"
 #include "LuaScriptUI.h"
+#include "LuaScriptParticles.h"
 #include "ScriptMessageUI.h"
 #include "PhotoModeUI.h"
 #include "ImGUIDrawing.h"
@@ -117,6 +118,7 @@ Copyright Glare Technologies Limited 2024 -
 #include <opengl/SSAODebugging.h>
 #include <opengl/TransformGizmo.h>
 #include <opengl/GaussianSplatRenderer.h>
+#include <opengl/ParticleRenderer.h>
 #include <graphics/SOGDecoder.h>
 #include "../audio/AudioFileReader.h"
 #include <Escaping.h>
@@ -551,6 +553,8 @@ void GUIClient::afterGLInitInitialise(double device_pixel_ratio, Reference<OpenG
 	lua_script_ui = new LuaScriptUI(this, gl_ui);
 	lua_script_ui->loadHiddenLists(server_hostname); // The initial connectToServer() call is before this, so load the hidden lists for that server now.
 
+	lua_script_particles = new LuaScriptParticles(this);
+
 	script_message_ui = new ScriptMessageUI(gl_ui);
 
 	// Chat UI should be drawn above the movement button if present.
@@ -661,6 +665,13 @@ void GUIClient::afterGLInitInitialise(double device_pixel_ratio, Reference<OpenG
 		MeshBuilding::MeshBuildingResults results = MeshBuilding::makeSeatMesh(*opengl_engine->vert_buf_allocator);
 		seat_opengl_mesh = results.opengl_mesh_data;
 		seat_shape = results.physics_shape;
+	}
+
+	// Make particle emitter marker meshes
+	{
+		MeshBuilding::MeshBuildingResults results = MeshBuilding::makeParticleEmitterMarkerMesh(*opengl_engine->vert_buf_allocator);
+		particle_emitter_marker_opengl_mesh = results.opengl_mesh_data;
+		particle_emitter_marker_shape = results.physics_shape;
 	}
 
 	// Make portal meshes
@@ -1077,6 +1088,8 @@ void GUIClient::shutdown()
 
 	lua_script_ui = nullptr;
 
+	lua_script_particles = nullptr; // Removes any remaining emitters, so must be done while opengl_engine is still alive.
+
 	if(gl_ui.nonNull())
 	{
 		gl_ui->destroy();
@@ -1089,6 +1102,8 @@ void GUIClient::shutdown()
 	image_cube_opengl_mesh = NULL;
 	spotlight_opengl_mesh = NULL;
 	seat_opengl_mesh = NULL;
+	particle_emitter_marker_opengl_mesh = nullptr;
+	particle_emitter_marker_shape = PhysicsShape();
 	portal_opengl_mesh = NULL;
 	portal_shape = PhysicsShape();
 	cur_loading_mesh_data = NULL;
@@ -1523,6 +1538,8 @@ void GUIClient::removeAndDeleteGLObjectsForOb(WorldObject& ob)
 		opengl_engine->getSplatRenderer().removeObject(ob.splat_handle);
 		ob.splat_handle = GaussianSplatRenderer::invalid_handle;
 	}
+
+	removeParticleEmitterForObject(ob);
 
 	ob.opengl_engine_ob = NULL;
 
@@ -2274,7 +2291,7 @@ void GUIClient::errorOccurredFromLuaScript(LuaScript* script, const std::string&
 		logMessage(full_msg);
 
 		// Pass to UIInterface to show on script editor window if applicable
-		ui_interface->luaErrorOccurred(msg, sub_lua_script->world_object->uid, /*underline_error_line=*/true);
+		ui_interface->luaErrorOccurred(msg + "\nThe script has stopped running.", sub_lua_script->world_object->uid, /*underline_error_line=*/true); // SubstrataLuaScript sets hit_error after an error, which stops any more handlers being called.
 	}
 }
 
@@ -3014,6 +3031,43 @@ void GUIClient::loadModelForObject(WorldObject* ob, WorldStateLock& world_state_
 		else if(ob->object_type == WorldObject::ObjectType_Group)
 		{
 			// Nothing to load for a group
+		}
+		else if(ob->object_type == WorldObject::ObjectType_ParticleEmitter)
+		{
+			// A particle emitter object has an emitter in the particle renderer, and a small cylinder marking its position, so that it can be seen and clicked on.
+			if(ob->opengl_engine_ob.isNull())
+			{
+				assert(ob->physics_object.isNull());
+
+				PhysicsObjectRef physics_ob = new PhysicsObject(/*collidable=*/false); // Not collidable, so avatars and objects pass through it, but it can still be clicked on.
+				physics_ob->shape = this->particle_emitter_marker_shape;
+				physics_ob->is_sensor = ob->isSensor();
+				physics_ob->userdata = ob;
+				physics_ob->userdata_type = 0;
+				physics_ob->ob_uid = ob->uid;
+				physics_ob->pos = ob->pos.toVec4fPoint();
+				physics_ob->rot = Quatf::fromAxisAndAngle(normalise(ob->axis), ob->angle);
+				physics_ob->scale = useScaleForWorldOb(ob->scale);
+
+				GLObjectRef opengl_ob = opengl_engine->allocateObject();
+				opengl_ob->mesh_data = this->particle_emitter_marker_opengl_mesh;
+				opengl_ob->materials.resize(1);
+				opengl_ob->materials[0].albedo_linear_rgb = toLinearSRGB(Colour3f(0.5f));
+				opengl_ob->materials[0].materialise_effect = use_materialise_effect;
+				opengl_ob->materials[0].materialise_start_time = ob->materialise_effect_start_time;
+				opengl_ob->ob_to_world_matrix = ob_to_world_matrix;
+
+				ob->opengl_engine_ob = opengl_ob;
+				ob->physics_object = physics_ob;
+
+				opengl_engine->addObject(ob->opengl_engine_ob);
+
+				physics_world->addObject(ob->physics_object);
+
+				addParticleEmitterForObject(*ob);
+
+				loadScriptForObject(ob, world_state_lock); // Load any script for the object.
+			}
 		}
 		else
 		{
@@ -4541,6 +4595,7 @@ void GUIClient::doMoveAndRotateObject(WorldObjectRef ob, const Vec3d& new_ob_pos
 	}
 
 	updateSplatObjectTransform(*ob);
+	updateParticleEmitterForObject(*ob);
 
 	// Update physics object
 	if(ob->physics_object)
@@ -4964,6 +5019,60 @@ void GUIClient::updateSplatObjectTransform(WorldObject& ob, const Vec4f& pos_ws,
 		const float uniform_scale = (use_scale.x + use_scale.y + use_scale.z) * (1 / 3.0f);
 
 		opengl_engine->getSplatRenderer().updateObjectTransform(ob.splat_handle, pos_ws, rot_ws, uniform_scale);
+	}
+}
+
+
+// For particle emitter objects, the emitter is at the object's position, and the velocity is in object space, so it turns with the object.
+// The acceleration from gravity and buoyancy stays vertical in world space.
+static ParticleEmitterSettings makeObjectEmitterSettings(const ParticleParams& params, const Vec3d& pos, const Quatf& rot)
+{
+	ParticleEmitterSettings settings = LuaScriptParticles::makeEmitterSettings(params, pos, /*burst=*/false);
+	settings.initial_vel_ws = rot.rotateVector(settings.initial_vel_ws);
+	return settings;
+}
+
+
+void GUIClient::addParticleEmitterForObject(WorldObject& ob)
+{
+	assert(ob.particle_emitter_handle == ParticleRenderer::invalid_handle);
+	if(ob.particle_params.isNull())
+		return;
+
+	const ParticleParams& params = ob.particle_params->params;
+	ob.particle_emitter_handle = opengl_engine->getParticleRenderer().addEmitter(makeObjectEmitterSettings(params, ob.pos, Quatf::fromAxisAndAngle(normalise(ob.axis), ob.angle)));
+	ob.particle_emitter_num_particles = params.num_particles;
+}
+
+
+void GUIClient::updateParticleEmitterForObject(WorldObject& ob)
+{
+	updateParticleEmitterForObject(ob, ob.pos, Quatf::fromAxisAndAngle(normalise(ob.axis), ob.angle));
+}
+
+
+void GUIClient::updateParticleEmitterForObject(WorldObject& ob, const Vec3d& pos, const Quatf& rot)
+{
+	if(ob.particle_emitter_handle == ParticleRenderer::invalid_handle)
+		return;
+
+	if(ob.particle_params.isNull() || (ob.particle_params->params.num_particles != ob.particle_emitter_num_particles))
+	{
+		// The params were removed, or num_particles changed, which ParticleRenderer can't change on an existing emitter, so re-add the emitter.
+		removeParticleEmitterForObject(ob);
+		addParticleEmitterForObject(ob);
+	}
+	else
+		opengl_engine->getParticleRenderer().updateEmitter(ob.particle_emitter_handle, makeObjectEmitterSettings(ob.particle_params->params, pos, rot));
+}
+
+
+void GUIClient::removeParticleEmitterForObject(WorldObject& ob)
+{
+	if(ob.particle_emitter_handle != ParticleRenderer::invalid_handle)
+	{
+		opengl_engine->getParticleRenderer().removeEmitter(ob.particle_emitter_handle);
+		ob.particle_emitter_handle = ParticleRenderer::invalid_handle;
 	}
 }
 
@@ -6244,6 +6353,9 @@ void GUIClient::timerEvent(const MouseCursorState& mouse_cursor_state)
 	if(lua_script_ui)
 		lua_script_ui->think();
 
+	if(lua_script_particles)
+		lua_script_particles->think(); // Forget finished bursts.
+
 
 	// Do Lua timer callbacks
 	{
@@ -6711,6 +6823,7 @@ void GUIClient::timerEvent(const MouseCursorState& mouse_cursor_state)
 					{
 						ObjectMoveToController* controller = it->ptr();
 						const bool still_active = controller->update(*physics_world, opengl_engine.ptr(), (float)substep_dt);
+						updateParticleEmitterForObject(*controller->controlled_ob); // Move the emitter of a particle emitter object to the object's new transform.  Does nothing for other objects.
 						if(!still_active)
 							temp_move_to_controllers.push_back(controller);
 						// Leave the ObjectMoveToController alive and referenced from ob->move_to_controller, it can be reused for subsequent move messages.
@@ -6976,6 +7089,14 @@ void GUIClient::timerEvent(const MouseCursorState& mouse_cursor_state)
 							{
 								ob->audio_source->pos = ob->getCentroidWS();
 								audio_engine.sourcePositionUpdated(*ob->audio_source);
+							}
+
+							// Move the emitter of a particle emitter object with the object, using the same smoothed transform as the OpenGL object.
+							if(ob->object_type == WorldObject::ObjectType_ParticleEmitter)
+							{
+								const Vec4f effective_pos = physics_ob->smooth_translation + physics_ob->pos;
+								const Quatf effective_rot = physics_ob->smooth_rotation    * physics_ob->rot;
+								updateParticleEmitterForObject(*ob, Vec3d(effective_pos[0], effective_pos[1], effective_pos[2]), effective_rot);
 							}
 
 							// For dynamic objects that we are physics-owner of, get some extra state needed for physics snapshots
@@ -7578,6 +7699,10 @@ void GUIClient::timerEvent(const MouseCursorState& mouse_cursor_state)
 								//updateInstancedCopiesOfObject(ob);
 							}
 
+							// Particle emitter objects have no OpenGL object, so update their emitter here.  As above, the selected object's local state is authoritative.
+							if(ob != selected_ob.getPointer())
+								updateParticleEmitterForObject(*ob);
+
 							if(ob == selected_ob.ptr())
 								ui_interface->objectModelURLUpdated(*ob); // Update model URL in UI if we have selected the object.
 
@@ -7730,6 +7855,7 @@ void GUIClient::timerEvent(const MouseCursorState& mouse_cursor_state)
 					}
 
 					updateSplatObjectTransform(*ob);
+					updateParticleEmitterForObject(*ob);
 				}
 
 				if(BitUtils::isBitSet(ob->from_remote_dirty, WorldObject::LINEAR_VEL_DIRTY))
@@ -7839,6 +7965,7 @@ void GUIClient::timerEvent(const MouseCursorState& mouse_cursor_state)
 							}
 
 							updateSplatObjectTransform(*ob, Vec4f((float)pos.x, (float)pos.y, (float)pos.z, 1.f), rot);
+							updateParticleEmitterForObject(*ob, pos, rot);
 
 							if(ob->physics_object)
 							{
@@ -10005,6 +10132,18 @@ void GUIClient::handleMessages(double global_time, double cur_time)
 			}
 		}
 		break;
+		case Msg_ScriptEmitParticleBurstMessage:
+		{
+			const ScriptEmitParticleBurstMessage* m = checkedDowncastPtr<const ScriptEmitParticleBurstMessage>(msg);
+
+			// If our avatar triggered the script event, then our own copy of the script already emitted the burst, so don't emit it again.
+			if(world_state && lua_script_particles && (m->calling_avatar_uid != this->client_avatar_uid))
+			{
+				WorldStateLock lock(this->world_state->mutex);
+				lua_script_particles->emitBurstFromServer(m->params, m->pos, m->offset, m->attached_ob_uid, lock);
+			}
+		}
+		break;
 		case Msg_ServerScriptOutputMessage:
 		{
 			// Output from one of our scripts running on the server.  Show it in the log window, and in the script editor output if the script editor is open for the object.
@@ -10027,7 +10166,7 @@ void GUIClient::handleMessages(double global_time, double cur_time)
 			else if(m->output_type == Protocol::ServerScriptOutput_Error)
 			{
 				logMessage("Lua error (from server, ob " + m->ob_uid.toString() + "): " + m->msg + "\nScript will be disabled.");
-				ui_interface->luaErrorOccurred("[from server] " + m->msg, m->ob_uid, /*underline_error_line=*/true);
+				ui_interface->luaErrorOccurred("[from server] " + m->msg + "\nThe script has stopped running on the server.", m->ob_uid, /*underline_error_line=*/true);
 			}
 			else if(m->output_type == Protocol::ServerScriptOutput_Warning)
 			{
@@ -12308,6 +12447,7 @@ void GUIClient::applyUndoOrRedoObject(const WorldObjectRef& restored_ob)
 				else
 				{
 					updateSplatObjectTransform(*in_world_ob);
+					updateParticleEmitterForObject(*in_world_ob);
 
 					GLObjectRef opengl_ob = in_world_ob->opengl_engine_ob;
 					if(opengl_ob.nonNull())
@@ -13352,6 +13492,7 @@ void GUIClient::objectTransformEdited()
 				}
 
 				updateSplatObjectTransform(*selected_ob);
+				updateParticleEmitterForObject(*selected_ob);
 
 				// Update physics object transform
 				if(selected_ob->physics_object)
@@ -13820,6 +13961,9 @@ void GUIClient::objectEdited()
 			this->audio_engine.sourceVolumeUpdated(*this->selected_ob->audio_source);
 		}
 
+		// Pass any new particle params and position to the particle emitter, for particle emitter objects.
+		updateParticleEmitterForObject(*this->selected_ob);
+
 		if(this->terrain_system.nonNull() && ::hasPrefix(selected_ob->content, "biome:"))
 			this->terrain_system->invalidateVegetationMap(selected_ob->getAABBWS());
 	}
@@ -13906,7 +14050,7 @@ void GUIClient::reloadChangedScriptForObject(WorldObject* ob)
 		showErrorNotification("Error while loading script: " + e.what());
 
 		// Pass to UIInterface to show on script editor window if applicable
-		ui_interface->luaErrorOccurred(e.what(), ob->uid, /*underline_error_line=*/true);
+		ui_interface->luaErrorOccurred(e.what() + "\nThe script is not running.", ob->uid, /*underline_error_line=*/true);
 	}
 }
 
@@ -14399,6 +14543,9 @@ void GUIClient::disconnectFromServerAndClearAllObjects() // Remove any WorldObje
 	if(lua_script_ui)
 		lua_script_ui->removeAllWidgets();
 
+	if(lua_script_particles)
+		lua_script_particles->removeAllEmitters();
+
 	clearAllObjects();
 	world_state = nullptr;
 
@@ -14471,6 +14618,8 @@ void GUIClient::clearAllObjects()
 			checkRemoveObAndSetRefToNull(physics_world, ob->physics_object);
 
 			ob->splat_handle = GaussianSplatRenderer::invalid_handle; // Cleared en masse by the removeAllObjects() call below.
+
+			removeParticleEmitterForObject(*ob);
 
 			if(ob->audio_source)
 			{
@@ -15794,6 +15943,7 @@ void GUIClient::rotateObject(WorldObjectRef ob, const Vec4f& axis, float angle)
 		const Matrix4f new_ob_to_world = obToWorldMatrix(*ob);
 
 		updateSplatObjectTransform(*ob); // NOTE: before the early-out below, since splat objects have no opengl_engine_ob.
+		updateParticleEmitterForObject(*ob); // Likewise for particle emitter objects.
 
 		// Update in opengl engine.
 		GLObjectRef opengl_ob = ob->opengl_engine_ob;

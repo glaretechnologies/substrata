@@ -48,6 +48,7 @@ Copyright Glare Technologies Limited 2024 -
 #include "../shared/LODGeneration.h"
 #include "../shared/ImageDecoding.h"
 #include "../shared/MessageUtils.h"
+#include "../shared/ParticleParams.h"
 #include <QtCore/QMimeData>
 #include <QtCore/QSettings>
 #include <QtCore/QLoggingCategory>
@@ -2352,6 +2353,48 @@ void MainWindow::on_actionAdd_Seat_triggered()
 	}
 
 	showInfoNotification("Added seat.");
+}
+
+
+void MainWindow::on_actionAdd_Particle_Emitter_triggered()
+{
+	const Vec3d ob_pos = gui_client.cam_controller.getFirstPersonPosition() + gui_client.cam_controller.getForwardsVec() * 2.0f;
+
+	// Check permissions
+	bool ob_pos_in_parcel;
+	const bool have_creation_perms = gui_client.haveParcelObjectCreatePermissions(ob_pos, ob_pos_in_parcel);
+	if(!have_creation_perms)
+	{
+		if(ob_pos_in_parcel)
+			showErrorNotification("You do not have write permissions, and are not an admin for this parcel.");
+		else
+			showErrorNotification("You can only create particle emitters in a parcel that you have write permissions for.");
+		return;
+	}
+
+	WorldObjectRef new_world_object = new WorldObject();
+	new_world_object->uid = UID(gui_client.nextCreateObjectToken()); // UID will be set by the server. Send a random token which we will receive back in a CreateObjectResponse msg, allowing us to select the object.
+	new_world_object->object_type = WorldObject::ObjectType_ParticleEmitter;
+	new_world_object->pos = ob_pos;
+	new_world_object->axis = Vec3f(0, 0, 1);
+	new_world_object->angle = 0;
+	new_world_object->scale = Vec3f(1.f);
+
+	new_world_object->particle_params = new SharedParticleParams(); // Default params
+
+	// The bounds of the marker cylinder, see MeshBuilding::makeParticleEmitterMarkerMesh().
+	const float half_w = 0.1f;
+	new_world_object->setAABBOS(js::AABBox(Vec4f(-half_w, -half_w, -half_w, 1), Vec4f(half_w, half_w, half_w, 1)));
+
+	// Send CreateObject message to server
+	{
+		MessageUtils::initPacket(scratch_packet, Protocol::CreateObject);
+		new_world_object->writeToNetworkStream(scratch_packet);
+
+		enqueueMessageToSend(*gui_client.client_thread, scratch_packet);
+	}
+
+	showInfoNotification("Added particle emitter.");
 }
 
 

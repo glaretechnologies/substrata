@@ -577,6 +577,91 @@ MeshBuilding::MeshBuildingResults MeshBuilding::makeConeMesh(const std::string& 
 }
 
 
+// A capped cylinder of radius 0.1 m, from z = -0.1 m to z = 0.1 m, so centred on the emitter position.  Built like MeshPrimitiveBuilding::makeCylinderMesh().
+// The physics shape is a box around the cylinder, which is enough for clicking on the marker.
+MeshBuilding::MeshBuildingResults MeshBuilding::makeParticleEmitterMarkerMesh(VertexBufferAllocator& allocator)
+{
+	const int res = 24; // Number of quad faces around cylinder
+	const float radius = 0.08f;
+	const float half_height = 0.08f;
+
+	const int num_verts = res * 4 + 2;
+	js::Vector<Vec3f, 16> verts(num_verts);
+	js::Vector<Vec3f, 16> normals(num_verts);
+	js::Vector<Vec2f, 16> uvs(num_verts);
+
+	const int indices_per_face = 12; // 2 side triangles, 1 top triangle, 1 bottom triangle
+	js::Vector<uint32, 16> indices(res * indices_per_face);
+
+	const Vec3f endpoint_a(0, 0, -half_height);
+	const Vec3f endpoint_b(0, 0,  half_height);
+	const Vec3f dir(0, 0, 1);
+
+	for(int i=0; i<res; ++i)
+	{
+		const float angle = i * Maths::get2Pi<float>() / res;
+
+		// vert[i*2 + 0] is bottom of side edge, vert[i*2 + 1] is top of side edge, normals facing outwards.
+		const Vec3f normal(cos(angle), sin(angle), 0);
+		const Vec3f bottom_pos = endpoint_a + normal * radius;
+		const Vec3f top_pos    = endpoint_b + normal * radius;
+
+		normals[i*2 + 0] = normal;
+		normals[i*2 + 1] = normal;
+		verts[i*2 + 0] = bottom_pos;
+		verts[i*2 + 1] = top_pos;
+		uvs[i*2 + 0] = Vec2f((float)i / res, 0);
+		uvs[i*2 + 1] = Vec2f((float)i / res, 1);
+
+		// vert[2*res + i] is top of side edge, normal facing upwards
+		normals[2*res + i] = dir;
+		verts[2*res + i] = top_pos;
+		uvs[2*res + i] = Vec2f(0.f);
+
+		// vert[3*res + i] is bottom of side edge, normal facing down
+		normals[3*res + i] = -dir;
+		verts[3*res + i] = bottom_pos;
+		uvs[3*res + i] = Vec2f(0.f);
+
+		// Side face triangles
+		indices[i*indices_per_face + 0] = i*2 + 1; // top
+		indices[i*indices_per_face + 1] = i*2 + 0; // bottom
+		indices[i*indices_per_face + 2] = (i*2 + 2) % (2*res); // bottom on next edge
+		indices[i*indices_per_face + 3] = i*2 + 1; // top
+		indices[i*indices_per_face + 4] = (i*2 + 2) % (2*res); // bottom on next edge
+		indices[i*indices_per_face + 5] = (i*2 + 3) % (2*res); // top on next edge
+
+		// top triangle
+		indices[i*indices_per_face + 6] = res*2 + i + 0;
+		indices[i*indices_per_face + 7] = res*2 + (i + 1) % res;
+		indices[i*indices_per_face + 8] = res*4; // top centre vert
+
+		// bottom triangle
+		indices[i*indices_per_face + 9]  = res*3 + (i + 1) % res;
+		indices[i*indices_per_face + 10] = res*3 + i + 0;
+		indices[i*indices_per_face + 11] = res*4 + 1; // bottom centre vert
+	}
+
+	// top centre vert
+	normals[4*res + 0] = dir;
+	verts[4*res + 0] = endpoint_b;
+	uvs[4*res + 0] = Vec2f(0.f);
+
+	// bottom centre vert
+	normals[4*res + 1] = -dir;
+	verts[4*res + 1] = endpoint_a;
+	uvs[4*res + 1] = Vec2f(0.f);
+
+	JPH::Ref<JPH::Shape> box_shape = new JPH::BoxShape(/*inHalfExtent=*/JPH::Vec3(radius, radius, half_height));
+
+	MeshBuildingResults results;
+	results.opengl_mesh_data = GLMeshBuilding::buildMeshRenderData(allocator, verts, normals, uvs, indices);
+	results.physics_shape.jolt_shape = box_shape;
+	results.physics_shape.size_B = PhysicsWorld::computeSizeBForShape(box_shape);
+	return results;
+}
+
+
 MeshBuilding::MeshBuildingResults MeshBuilding::makeWedgeMesh(const std::string& base_dir_path, VertexBufferAllocator& allocator)
 {
 	Indigo::MeshRef mesh = new Indigo::Mesh();

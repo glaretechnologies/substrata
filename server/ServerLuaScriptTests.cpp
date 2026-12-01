@@ -447,20 +447,19 @@ void ServerLuaScriptTests::test()
 		}
 		testEqual(vm.getNumLuaValueReferences(), initial_num_lua_value_refs);
 
-		// Test creating too many timers
+		// Test creating too many timers.  createTimer() should return nil for timers past the limit, rather than raising an error, and destroyTimer(nil) should do nothing.
 		{
-			const std::string script_src =  
+			const std::string script_src =
 				"function onTimerEvent(ob : Object)		\n"
 				"		print('onTimerEvent')			\n"
 				"end									\n"
-				"for i=1, 10 do  createTimer(onTimerEvent, 0.1, false)	end";
-			// Should get: createTimer(): arg 1 must be a function
-			testThrowsExcepContainingString([&]() { 
-					Reference<SubstrataLuaScript> sub_lua_script = new SubstrataLuaScript(&vm, &output_handler, script_src, world_ob.ptr(), &server, main_world_state.ptr(), lock);
-					sub_lua_script->exec(lock);
-				},
-				"Could not create timer"
-			);
+				"local handles = {}						\n"
+				"for i=1, 10 do  handles[i] = createTimer(onTimerEvent, 0.1, false)	end	\n"
+				"assert(handles[4] ~= nil)				\n"
+				"assert(handles[5] == nil)				\n"
+				"destroyTimer(handles[5])				\n";
+			Reference<SubstrataLuaScript> sub_lua_script = new SubstrataLuaScript(&vm, &output_handler, script_src, world_ob.ptr(), &server, main_world_state.ptr(), lock);
+			sub_lua_script->exec(lock);
 		}
 		testEqual(vm.getNumLuaValueReferences(), initial_num_lua_value_refs);
 
@@ -724,6 +723,78 @@ void ServerLuaScriptTests::test()
 			}
 
 			server.world_state->user_secrets.clear(); // Clean up from test
+			world_ob->creator_id = prev_creator_id;
+		}
+
+		//-------------------------------- Test createObject onDestroyed --------------------------------
+		{
+			// createObject() needs the script object's creator to be a user, and the model's mesh info to be cached.
+			const UserID prev_creator_id = world_ob->creator_id;
+			world_ob->creator_id = UserID(10);
+			Reference<User> user = new User();
+			user->id = UserID(10);
+			server.world_state->user_id_to_users[user->id] = user;
+
+			WorldStateMeshInfo mesh_info;
+			mesh_info.aabb_os = js::AABBox(Vec4f(-0.5f, -0.5f, -0.5f, 1), Vec4f(0.5f, 0.5f, 0.5f, 1));
+			mesh_info.num_tris = 12;
+			mesh_info.num_verts = 24;
+			mesh_info.load_succeeded = true;
+			server.world_state->mesh_URL_to_mesh_info["cube.bmesh"] = mesh_info;
+
+			{
+				const std::string script_src =
+					"created = createObject({ model_url = 'cube.bmesh', pos = Vec3d(0, 0, 10),                 \n"
+					"	onDestroyed = function(ob) print('destroyed ' .. tostring(ob.uid == created.uid)) end })   \n"
+					"createObject({ model_url = 'cube.bmesh', pos = Vec3d(0, 0, 10) })                          \n"; // No callback
+
+				output_handler.buf.clear();
+				Reference<SubstrataLuaScript> sub_lua_script = new SubstrataLuaScript(&vm, &output_handler, script_src, world_ob.ptr(), &server, main_world_state.ptr(), lock);
+				sub_lua_script->exec(lock);
+				testAssert(!sub_lua_script->hit_error);
+
+				// Only the object created with a callback gets one, and records which object's script holds it.
+				testAssert(server.world_state->ephemeral_obs_pending_insert.size() == 2);
+				WorldObject* ob_with_callback    = server.world_state->ephemeral_obs_pending_insert[0].ob.ptr();
+				WorldObject* ob_without_callback = server.world_state->ephemeral_obs_pending_insert[1].ob.ptr();
+				testAssert(sub_lua_script->on_destroyed_callbacks.size() == 1);
+				testAssert(sub_lua_script->on_destroyed_callbacks.count(ob_with_callback->uid) == 1);
+				testAssert(ob_with_callback->creating_script_ob_uid == world_ob->uid);
+				testAssert(!ob_without_callback->creating_script_ob_uid.valid());
+
+				// Calling it passes the destroyed object, and frees the callback, so a second call does nothing.
+				sub_lua_script->doOnEphemeralObjectDestroyed(ob_with_callback->uid, lock);
+				testAssert(!sub_lua_script->hit_error);
+				testEqual(output_handler.buf, std::string("destroyed true"));
+				testAssert(sub_lua_script->on_destroyed_callbacks.empty());
+
+				output_handler.buf.clear();
+				sub_lua_script->doOnEphemeralObjectDestroyed(ob_with_callback->uid, lock);
+				sub_lua_script->doOnEphemeralObjectDestroyed(ob_without_callback->uid, lock);
+				testAssert(output_handler.buf.empty());
+			}
+			testEqual(vm.getNumLuaValueReferences(), initial_num_lua_value_refs);
+
+			// A script destroyed before its created object frees the callback without calling it.
+			{
+				output_handler.buf.clear();
+				Reference<SubstrataLuaScript> sub_lua_script = new SubstrataLuaScript(&vm, &output_handler,
+					"createObject({ model_url = 'cube.bmesh', pos = Vec3d(0, 0, 10), onDestroyed = function(ob) print('destroyed') end })", world_ob.ptr(), &server, main_world_state.ptr(), lock);
+				sub_lua_script->exec(lock);
+				testAssert(!sub_lua_script->hit_error);
+				testAssert(sub_lua_script->on_destroyed_callbacks.size() == 1);
+
+				sub_lua_script = nullptr;
+				testAssert(output_handler.buf.empty());
+			}
+			testEqual(vm.getNumLuaValueReferences(), initial_num_lua_value_refs);
+
+			// Clean up from test
+			main_world_state->getDirtyFromRemoteObjects(lock).clear();
+			server.world_state->ephemeral_obs_pending_insert.clear();
+			server.world_state->ephemeral_objects.clear();
+			server.world_state->mesh_URL_to_mesh_info.erase("cube.bmesh");
+			server.world_state->user_id_to_users.erase(user->id);
 			world_ob->creator_id = prev_creator_id;
 		}
 

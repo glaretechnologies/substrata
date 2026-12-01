@@ -10,6 +10,7 @@ Copyright Glare Technologies Limited 2016 -
 #include "SubstrataLuaScript.h"
 #include "ObjectEventHandlers.h"
 #include "URLUtils.h"
+#include "ParticleParams.h"
 #if GUI_CLIENT
 #include "../audio/AudioEngine.h"
 #include "../gui_client/WinterShaderEvaluator.h"
@@ -90,6 +91,8 @@ WorldObject::WorldObject() noexcept
 	loading_or_loaded_model_lod_level = -10;
 	loading_or_loaded_lod_level = -10;
 	splat_handle = 0; // = GaussianSplatRenderer::invalid_handle
+	particle_emitter_handle = 0; // = ParticleRenderer::invalid_handle
+	particle_emitter_num_particles = 0;
 	is_path_controlled = false;
 	linear_vel_pending = false;
 	use_materialise_effect_on_load = false;
@@ -531,6 +534,7 @@ std::string WorldObject::objectTypeString(ObjectType t)
 	case ObjectType_GearItem: return "gear item";
 	case ObjectType_Splat: return "splat";
 	case ObjectType_Group: return "group";
+	case ObjectType_ParticleEmitter: return "particle emitter";
 	default: return "Unknown";
 	}
 }
@@ -549,6 +553,7 @@ WorldObject::ObjectType WorldObject::objectTypeForString(const string_view ob_ty
 	if(ob_type_string == "gear item") return ObjectType_GearItem;
 	if(ob_type_string == "splat") return ObjectType_Splat;
 	if(ob_type_string == "group") return ObjectType_Group;
+	if(ob_type_string == "particle emitter") return ObjectType_ParticleEmitter;
 	throw glare::Exception("Unknown object type '" + toString(ob_type_string) + "'");
 }
 
@@ -605,6 +610,21 @@ static void writeWorldObjectPerTypeData(RandomAccessOutStream& stream, const Wor
 			stream.writeData(&ob.type_data.gear_item_data, sizeof(WorldObject::GearItemTypeData));
 			break;
 		}
+		case WorldObject::ObjectType_ParticleEmitter:
+		{
+			// Write a placeholder length of per-type data, then the data, then go back and write the length.
+			const size_t length_index = stream.getWriteIndex();
+			stream.writeUInt32(0);
+
+			if(ob.particle_params)
+				ob.particle_params->params.writeToStream(stream);
+			else
+				ParticleParams().writeToStream(stream);
+
+			const uint32 length = (uint32)(stream.getWriteIndex() - (length_index + sizeof(uint32)));
+			std::memcpy(stream.getWritePtrAtIndex(length_index), &length, sizeof(uint32));
+			break;
+		}
 		default:
 		{
 			// Write length of per-type data
@@ -636,6 +656,15 @@ static void readWorldObjectPerTypeData(RandomAccessInStream& stream, WorldObject
 			stream.readData(&ob.type_data.gear_item_data, sizeof(WorldObject::GearItemTypeData));
 			break;
 		}
+		case WorldObject::ObjectType_ParticleEmitter:
+		{
+			// If there is no per-type data, e.g. for an emitter created before its params were serialised, use the default params.
+			Reference<SharedParticleParams> params = new SharedParticleParams();
+			if(len > 0)
+				params->params.readFromStream(stream); // Clamps the params to their ranges.
+			ob.particle_params = params;
+			break;
+		}
 		default:
 			break;
 	}
@@ -664,6 +693,9 @@ static void setWorldObjectPerTypeDataDefaults(WorldObject& ob)
 		break;
 	case WorldObject::ObjectType_GearItem:
 		ob.type_data.gear_item_data.gear_item_id = UID::invalidUID().value();
+		break;
+	case WorldObject::ObjectType_ParticleEmitter:
+		ob.particle_params = new SharedParticleParams();
 		break;
 	default:
 		break;
@@ -1078,6 +1110,8 @@ void WorldObject::copyNetworkStateFrom(const WorldObject& other, bool restrict_c
 
 	type_data = other.type_data;
 
+	particle_params = other.particle_params; // Shared, so changes make a new SharedParticleParams rather than modifying this one.
+
 	physics_owner_id = other.physics_owner_id;
 	last_physics_ownership_change_global_time = other.last_physics_ownership_change_global_time;
 
@@ -1139,6 +1173,9 @@ std::string WorldObject::serialiseToXML(int tab_depth) const
 
 		XMLWriteUtils::writeStringElemToXML(s, "compressed_voxels_base64", encoded, tab_depth + 1);
 	}
+
+	if((object_type == WorldObject::ObjectType_ParticleEmitter) && particle_params.nonNull())
+		s += particle_params->params.serialiseToXML(tab_depth + 1);
 
 	XMLWriteUtils::writeFloatToXML(s, "mass", mass, tab_depth + 1);
 	XMLWriteUtils::writeFloatToXML(s, "friction", friction, tab_depth + 1);
@@ -1210,6 +1247,13 @@ std::string WorldObject::serialiseToJSON() const
 			Base64::encode(compressed_voxels->data(), compressed_voxels->size(), encoded);
 
 		JSONWriteUtils::writeStringToJSON(s, "compressed_voxels_base64", encoded);
+	}
+
+	if((object_type == WorldObject::ObjectType_ParticleEmitter) && particle_params.nonNull())
+	{
+		s += "\"particle_params\":";
+		s += particle_params->params.serialiseToJSON();
+		s += ',';
 	}
 
 	JSONWriteUtils::writeFloatToJSON(s, "mass", mass);
@@ -1289,6 +1333,13 @@ Reference<WorldObject> WorldObject::loadFromXMLElem(const std::string& object_fi
 
 			ob->setCompressedVoxels(compressed_voxels);
 		}
+	}
+
+	if(ob->object_type == WorldObject::ObjectType_ParticleEmitter)
+	{
+		ob->particle_params = new SharedParticleParams();
+		if(pugi::xml_node particle_params_node = elem.child("particle_params"))
+			ob->particle_params->params = ParticleParams::loadFromXMLElem(particle_params_node);
 	}
 
 	ob->mass =        XMLParseUtils::parseFloatWithDefault(elem, "mass", 50.0);
@@ -1926,6 +1977,7 @@ void doDestroyOb(WorldObject* ob)
 #include <utils/IndigoXMLDoc.h>
 #include <utils/BufferOutStream.h>
 #include <utils/BufferViewInStream.h>
+#include <utils/JSONParser.h>
 #include <utils/TestUtils.h>
 #include <utils/FileInStream.h>
 #include <utils/FileOutStream.h>
@@ -1993,6 +2045,32 @@ static void testObjectsEqual(WorldObject& ob1, WorldObject& ob2)
 		WorldMaterial& mat1 = *ob1.materials[i];
 		WorldMaterial& mat2 = *ob2.materials[i];
 		testAssert(mat1.normal_map_url == mat2.normal_map_url);
+	}
+
+	testAssert(ob1.object_type == ob2.object_type);
+	testAssert(ob1.particle_params.nonNull() == ob2.particle_params.nonNull());
+	if(ob1.particle_params.nonNull())
+	{
+		const ParticleParams& p1 = ob1.particle_params->params;
+		const ParticleParams& p2 = ob2.particle_params->params;
+		testAssert(p1.num_particles == p2.num_particles);
+		testAssert(p1.emit_radius == p2.emit_radius);
+		testAssert(p1.velocity == p2.velocity);
+		testAssert(p1.velocity_spread == p2.velocity_spread);
+		testAssert(p1.buoyancy == p2.buoyancy);
+		testAssert(p1.drag == p2.drag);
+		testAssert(p1.min_life == p2.min_life);
+		testAssert(p1.max_life == p2.max_life);
+		testAssert(p1.start_radius == p2.start_radius);
+		testAssert(p1.end_radius == p2.end_radius);
+		testAssert(p1.start_albedo == p2.start_albedo);
+		testAssert(p1.end_albedo == p2.end_albedo);
+		testAssert(p1.start_alpha == p2.start_alpha);
+		testAssert(p1.end_alpha == p2.end_alpha);
+		testAssert(p1.start_emission_colour == p2.start_emission_colour);
+		testAssert(p1.end_emission_colour == p2.end_emission_colour);
+		testAssert(p1.start_luminance == p2.start_luminance);
+		testAssert(p1.end_luminance == p2.end_luminance);
 	}
 }
 
@@ -2225,6 +2303,59 @@ void WorldObject::test()
 			IndigoXMLDoc doc(xml.c_str(), xml.size());
 			WorldObjectRef ob3 = WorldObject::loadFromXMLElem(/*object_file_path=*/".", /*convert_rel_paths_to_abs_disk_paths=*/false, doc.getRootElement());
 			testObjectsEqual(ob, *ob3);
+		}
+
+		// Test with a particle emitter object with non-default particle params.
+		{
+			WorldObject ob;
+			ob.pos = Vec3d(0.0);
+			ob.axis = Vec3f(0,0,1);
+			ob.angle = 0;
+			ob.object_type = WorldObject::ObjectType_ParticleEmitter;
+			ob.aabb_os = js::AABBox(Vec4f(-0.1f, -0.1f, -0.1f, 1), Vec4f(0.1f, 0.1f, 0.1f, 1)); // As set by Add Particle Emitter.  The default empty AABB has infinite bounds, which aren't valid JSON.
+			ob.particle_params = new SharedParticleParams();
+			ParticleParams& p = ob.particle_params->params;
+			p.num_particles = 123;
+			p.emit_radius = 0.5f;
+			p.velocity = Vec3f(1, 2, 3);
+			p.velocity_spread = 0.25f;
+			p.buoyancy = 1.5f;
+			p.drag = 2.f;
+			p.min_life = 0.5f;
+			p.max_life = 4.f;
+			p.start_radius = 0.125f;
+			p.end_radius = 1.f;
+			p.start_albedo = Vec3f(0.1f, 0.2f, 0.3f);
+			p.end_albedo = Vec3f(0.4f, 0.5f, 0.6f);
+			p.start_alpha = 0.75f;
+			p.end_alpha = 0.25f;
+			p.start_emission_colour = Vec3f(0.7f, 0.8f, 0.9f);
+			p.end_emission_colour = Vec3f(0.3f, 0.2f, 0.1f);
+			p.start_luminance = 1000.f;
+			p.end_luminance = 10.f;
+
+			BufferOutStream buf;
+			ob.writeToStream(buf);
+			BufferInStream instream(buf.buf);
+			WorldObject ob2;
+			readWorldObjectFromStream(instream, ob2);
+			testObjectsEqual(ob, ob2); // Compares the particle params as well.
+
+			// Test writing to and reading from XML.
+			const std::string xml = ob.serialiseToXML(/*tab depth=*/0);
+			IndigoXMLDoc doc(xml.c_str(), xml.size());
+			WorldObjectRef ob3 = WorldObject::loadFromXMLElem(/*object_file_path=*/".", /*convert_rel_paths_to_abs_disk_paths=*/false, doc.getRootElement());
+			testObjectsEqual(ob, *ob3);
+
+			// Test the JSON is valid and holds the particle params.  There is no JSON reader for objects, so just check a few values.
+			const std::string json = ob.serialiseToJSON();
+			JSONParser parser;
+			parser.parseBuffer(json.data(), json.size());
+			const JSONNode json_params = parser.rootNode().getChildObject("particle_params");
+			testAssert(json_params.getChildIntValue("num_particles") == p.num_particles);
+			testAssert((float)json_params.getChildDoubleValue("buoyancy") == p.buoyancy);
+			testAssert((float)json_params.getChildObject("velocity").getChildDoubleValue("z") == p.velocity.z);
+			testAssert((float)json_params.getChildDoubleValue("end_luminance") == p.end_luminance);
 		}
 	}
 	catch(glare::Exception& e)

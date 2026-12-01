@@ -153,6 +153,30 @@ static void enqueueMessageToBroadcast(SocketBufferOutStream& packet_buffer, std:
 }
 
 
+// Calls the onDestroyed callback of an ephemeral object (see createObject() in SubstrataLuaVM.cpp), if it has one and the script that created it still exists.
+// Must be called just before the object is removed from its world's object map, so that the callback can read the object.
+// The callback can run any Lua code, e.g. createObject(), which adds to ephemeral_objects, ephemeral_obs_pending_insert and the world's dirty-from-remote set,
+// so callers mustn't hold references or iterators into those across this call.
+static void callOnDestroyedCallbackForEphemeralOb(ServerWorldState* world, WorldObject* ob, WorldStateLock& lock)
+{
+	if(!ob->creating_script_ob_uid.valid())
+		return;
+
+	const UID creating_script_ob_uid = ob->creating_script_ob_uid;
+	ob->creating_script_ob_uid = UID::invalidUID(); // So the callback is only looked for once.
+
+	ServerWorldState::ObjectMapType& objects = world->getObjects(lock);
+	auto res = objects.find(creating_script_ob_uid);
+	if(res == objects.end())
+		return; // The creating object has been removed, and its script with it.
+
+	// Hold a reference to the script for the duration of the call, in case the callback leads to the object's script being replaced.
+	const Reference<SubstrataLuaScript> script = res.getValue()->sub_lua_script;
+	if(script)
+		script->doOnEphemeralObjectDestroyed(ob->uid, lock); // Does nothing if the script was reloaded since createObject(), as the new script has no callback for ob.
+}
+
+
 static ServerConfig parseServerConfig(const std::string& config_path)
 {
 	IndigoXMLDoc doc(config_path);
@@ -743,6 +767,9 @@ int main(int argc, char *argv[])
 		// Objects created by createObject() that were inserted into their world's object map this tick, and need their scripts created.
 		std::vector<ServerAllWorldsState::EphemeralObInfo> newly_inserted_ephemeral_obs;
 
+		// Ephemeral objects whose lifetime ran out this tick, being removed.  A member of the loop rather than a local, to avoid reallocating every tick.
+		std::vector<ServerAllWorldsState::EphemeralObInfo> expired_ephemeral_obs;
+
 		SocketBufferOutStream scratch_packet(SocketBufferOutStream::DontUseNetworkByteOrder);
 
 		js::Vector<ThreadMessageRef, 16> temp_thread_messages;
@@ -1005,9 +1032,11 @@ int main(int argc, char *argv[])
 
 				// Insert objects created by createObject() since the last tick into their worlds' object maps.  This is done before the object changes loop below
 				// sends ObjectCreated messages for them.  No scripts are run here, so ephemeral_obs_pending_insert isn't added to while iterating over it.
+				// Objects already removed by the expiry loop below, e.g. with destroyObject() straight after createObject(), aren't inserted, as nothing would remove them again.
 				newly_inserted_ephemeral_obs.swap(server.world_state->ephemeral_obs_pending_insert);
 				for(size_t i=0; i<newly_inserted_ephemeral_obs.size(); ++i)
-					newly_inserted_ephemeral_obs[i].world->getObjects(lock).insert(newly_inserted_ephemeral_obs[i].ob->uid, newly_inserted_ephemeral_obs[i].ob);
+					if(newly_inserted_ephemeral_obs[i].ob->state != WorldObject::State_Dead)
+						newly_inserted_ephemeral_obs[i].world->getObjects(lock).insert(newly_inserted_ephemeral_obs[i].ob->uid, newly_inserted_ephemeral_obs[i].ob);
 
 				for(auto world_it = server.world_state->world_states.begin(); world_it != server.world_state->world_states.end(); ++world_it)
 				{
@@ -1121,6 +1150,12 @@ int main(int argc, char *argv[])
 							}
 							else if(ob->state == WorldObject::State_Dead)
 							{
+								// An ephemeral object deleted by a user: call its onDestroyed callback while it's still in the object map.
+								// The callback can add to dirty_from_remote_objects, which is why this loop indexes it rather than using iterators.  ob stays valid, as the
+								// vector's elements are references.
+								if(ob->isEphemeralScriptCreated())
+									callOnDestroyedCallbackForEphemeralOb(world_state, ob, lock);
+
 								// Send ObjectDestroyed packet
 								MessageUtils::initPacket(scratch_packet, Protocol::ObjectDestroyed);
 								writeToStream(ob->uid, scratch_packet);
@@ -1288,44 +1323,20 @@ int main(int argc, char *argv[])
 
 
 				// Iterate over the ephemeral objects and see if we should kill any of them.
+				// Take out the objects that were already deleted some other way (whose onDestroyed callbacks were called when they were removed, see the
+				// State_Dead case above), and those whose lifetime is up, which are removed below.
 				const double cur_global_time = server.getCurrentGlobalTime();
+				expired_ephemeral_obs.clear();
 				for(size_t i=0; i<server.world_state->ephemeral_objects.size(); )
 				{
-					ServerAllWorldsState::EphemeralObInfo& ob_info = server.world_state->ephemeral_objects[i];
-					WorldObject* ob = ob_info.ob.ptr();
-					if(ob->state == WorldObject::State_Dead) // Object was already deleted some other way.
+					const ServerAllWorldsState::EphemeralObInfo& ob_info = server.world_state->ephemeral_objects[i];
+					if((ob_info.ob->state == WorldObject::State_Dead) || (cur_global_time >= ob_info.ob->die_time))
 					{
 						ob_info.creator->num_live_ephemeral_obs--;
 						assert(ob_info.creator->num_live_ephemeral_obs >= 0);
 
-						// Remove object from ephemeral_objects vector: swap with last element in vector then remove it.
-						server.world_state->ephemeral_objects[i] = server.world_state->ephemeral_objects.back();
-						server.world_state->ephemeral_objects.pop_back();
-					}
-					else if(cur_global_time >= ob->die_time)
-					{
-						std::vector<uint8>& world_packets = broadcast_packets[ob_info.world];
-
-						// Send ObjectDestroyed packet
-						MessageUtils::initPacket(scratch_packet, Protocol::ObjectDestroyed);
-						writeToStream(ob->uid, scratch_packet);
-
-						enqueueMessageToBroadcast(scratch_packet, world_packets);
-
-						// Remove ob from object map
-						ob_info.world->getObjects(lock).erase(ob->uid);
-
-						ob->state = WorldObject::State_Dead;
-
-						// Destroy the script now, rather than when the last reference to the object goes away, so that its timers and event handlers stop.
-						// Destroy event_handlers before the script, so that Lua function refs are freed properly.
-						ob->event_handlers = nullptr;
-						ob->sub_lua_script = nullptr;
-
-						// conPrint("Removed ephemeral object from world_state->objects");
-
-						ob_info.creator->num_live_ephemeral_obs--;
-						assert(ob_info.creator->num_live_ephemeral_obs >= 0);
+						if(ob_info.ob->state != WorldObject::State_Dead)
+							expired_ephemeral_obs.push_back(ob_info);
 
 						// Remove object from ephemeral_objects vector: swap with last element in vector then remove it.
 						server.world_state->ephemeral_objects[i] = server.world_state->ephemeral_objects.back();
@@ -1334,6 +1345,35 @@ int main(int argc, char *argv[])
 					else
 						++i;
 				}
+
+				// Call the onDestroyed callbacks of the expired objects before removing any of them, so that each callback can read its object, and the other expired objects.
+				// This is done after the loop above, as a callback can call createObject(), which adds to ephemeral_objects.
+				for(size_t i=0; i<expired_ephemeral_obs.size(); ++i)
+					callOnDestroyedCallbackForEphemeralOb(expired_ephemeral_obs[i].world, expired_ephemeral_obs[i].ob.ptr(), lock);
+
+				for(size_t i=0; i<expired_ephemeral_obs.size(); ++i)
+				{
+					WorldObject* ob = expired_ephemeral_obs[i].ob.ptr();
+
+					std::vector<uint8>& world_packets = broadcast_packets[expired_ephemeral_obs[i].world];
+
+					// Send ObjectDestroyed packet
+					MessageUtils::initPacket(scratch_packet, Protocol::ObjectDestroyed);
+					writeToStream(ob->uid, scratch_packet);
+
+					enqueueMessageToBroadcast(scratch_packet, world_packets);
+
+					// Remove ob from object map
+					expired_ephemeral_obs[i].world->getObjects(lock).erase(ob->uid);
+
+					ob->state = WorldObject::State_Dead;
+
+					// Destroy the script now, rather than when the last reference to the object goes away, so that its timers and event handlers stop.
+					// Destroy event_handlers before the script, so that Lua function refs are freed properly.
+					ob->event_handlers = nullptr;
+					ob->sub_lua_script = nullptr;
+				}
+				expired_ephemeral_obs.clear(); // Release the object references.
 
 
 				// Create and run scripts for the objects created by createObject() that were inserted above.

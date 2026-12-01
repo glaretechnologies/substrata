@@ -13,6 +13,7 @@ Copyright Glare Technologies Limited 2024 -
 #include "../shared/Avatar.h"
 #include "../shared/WorldDetails.h"
 #include "../shared/GestureSettings.h"
+#include "../shared/ParticleParams.h"
 #include <networking/IPAddress.h>
 #include <utils/MessageableThread.h>
 #include <utils/Platform.h>
@@ -68,6 +69,19 @@ public:
 	UID ob_uid;
 	URLString URL;
 	UID calling_avatar_uid; // The avatar that triggered the script event that played the sound.  Invalid if the event wasn't triggered by an avatar (e.g. a timer).
+};
+
+
+// Sent from ClientThread to the main thread when a ScriptEmitParticleBurst message is received from the server.
+class ScriptEmitParticleBurstMessage : public ThreadMessage
+{
+public:
+	ScriptEmitParticleBurstMessage() : ThreadMessage(Msg_ScriptEmitParticleBurstMessage) {}
+	Vec3d pos; // World-space position of the burst, if attached_ob_uid is invalid.
+	Vec3f offset; // Object-space offset from the attached object, if attached_ob_uid is valid.
+	UID attached_ob_uid;
+	ParticleParams params;
+	UID calling_avatar_uid; // The avatar that triggered the script event that emitted the burst.  Invalid if the event wasn't triggered by an avatar (e.g. a timer).
 };
 
 

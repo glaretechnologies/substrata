@@ -34,6 +34,9 @@ ModelLoading
 class ModelLoading
 {
 public:
+	// Converts a luminance in nits (cd/m^2), as in WorldMaterial::emission_lum_flux_or_lum, to OpenGLMaterial::emission_scale.
+	static float emissionScaleForLuminance(float luminance);
+
 	static void setGLMaterialFromWorldMaterialWithLocalPaths(const WorldMaterial& mat, OpenGLMaterial& opengl_mat);
 	static void setGLMaterialFromWorldMaterial(const WorldMaterial& mat, int lod_level, const URLString& lightmap_url, const TextureFormatPreferences& tex_format_prefs, ResourceManager& resource_manager, glare::ArenaAllocator* allocator, OpenGLMaterial& opengl_mat);
 

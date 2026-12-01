@@ -56,13 +56,14 @@ CyberspaceProtocolVersion
 58: Added ScriptPlaySound message.
 59: Added ServerScriptOutput message.
 60: Added ObjectLinearVelChanged message.
+61: Added ScriptEmitParticleBurst message.
 */
 namespace Protocol
 {
 
 const uint32 CyberspaceHello = 1357924680;
 
-const uint32 CyberspaceProtocolVersion = 60;
+const uint32 CyberspaceProtocolVersion = 61;
 
 const uint32 ClientProtocolOK		= 10000;
 const uint32 ClientProtocolTooOld	= 10001;
@@ -135,6 +136,8 @@ const uint32 ScriptPlaySound		= 3031; // Server tells clients to play a sound at
 const uint32 ServerScriptOutput		= 3032; // Output (prints, warnings, errors) from a script running on the server.  Sent only to clients logged in as the creator of the script's object.  Holds script object UID, uint32 ServerScriptOutput_* type, double age (s), message string.
 										// Age is 0 for output sent as it happens, and how long ago the output happened for output sent in response to GetScriptOutputForObject.
 const uint32 GetScriptOutputForObject	= 3033; // Client asks for recent output from the server-side script of an object it created.  Holds object UID.  The server responds with ServerScriptOutput messages.
+const uint32 ScriptEmitParticleBurst	= 3034; // Server tells clients to emit a burst of particles (from emitParticles() lua function call).  Holds Vec3d pos, Vec3f offset, attached object UID
+											// (invalid if the burst is at pos, rather than at offset from the object), ParticleParams, and the UID of the avatar that triggered the script event (invalid if none).
 
 // Types for ServerScriptOutput messages.
 const uint32 ServerScriptOutput_Print	= 0;

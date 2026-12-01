@@ -95,6 +95,24 @@ static inline Colour3f sanitiseAndConvertToLinearEmissionColour(const Colour3f& 
 }
 
 
+/*
+Luminance
+L_v = 683.002 lm/W * integral( L_e(lambda) y_bar(lamdba) dlambda		[L_e = spectral radiance]
+L_v = 683.002 lm/W * 106.856 * 10^-9 m L_e						[Assuming L_e is independent of lambda]
+
+so
+L_e = L_v / (683.002 lm/W * 106.856 * 10^-9 m)
+
+emission_scale = L_e * 1.0e-9					[ 1.0e-9 factor is to bring floating point numbers into fp16 range]
+emission_scale = 1.0e-9 * L_v / (683.002 lm/W * 106.856 * 10^-9 m)
+               = L_v * (1.0e-9 / (683.002 lm/W * 106.856 * 10^-9 m))
+*/
+float ModelLoading::emissionScaleForLuminance(float luminance)
+{
+	return luminance * (1.0e-9f / (683.002f * 106.856e-9f));
+}
+
+
 void ModelLoading::setGLMaterialFromWorldMaterialWithLocalPaths(const WorldMaterial& mat, OpenGLMaterial& opengl_mat)
 {
 	opengl_mat.albedo_linear_rgb = sanitiseAndConvertToLinearAlbedoColour(mat.colour_rgb);
@@ -103,19 +121,7 @@ void ModelLoading::setGLMaterialFromWorldMaterialWithLocalPaths(const WorldMater
 	opengl_mat.emission_linear_rgb = sanitiseAndConvertToLinearEmissionColour(mat.emission_rgb);
 	opengl_mat.emission_tex_path = mat.emission_texture_url;
 
-	/*
-	Luminance 
-	L_v = 683.002 lm/W * integral( L_e(lambda) y_bar(lamdba) dlambda		[L_e = spectral radiance]
-	L_v = 683.002 lm/W * 106.856 * 10^-9 m L_e						[Assuming L_e is independent of lambda]
-	 
-	so
-	L_e = L_v / (683.002 lm/W * 106.856 * 10^-9 m)
-
-	emission_scale = L_e * 1.0e-9					[ 1.0e-9 factor is to bring floating point numbers into fp16 range]
-	emission_scale = 1.0e-9 * L_v / (683.002 lm/W * 106.856 * 10^-9 m)
-	               = L_v * (1.0e-9 / (683.002 lm/W * 106.856 * 10^-9 m))
-	*/
-	opengl_mat.emission_scale = sanitiseEmissionLuminance(mat.emission_lum_flux_or_lum) * (1.0e-9f / (683.002f * 106.856e-9f)); // 1.0e-9f factor to avoid floating point issues.
+	opengl_mat.emission_scale = emissionScaleForLuminance(sanitiseEmissionLuminance(mat.emission_lum_flux_or_lum));
 
 	opengl_mat.roughness = sanitiseScalar(mat.roughness.val, 0.f, 1.f, /*default val=*/0.5f);
 	opengl_mat.metallic_roughness_tex_path = mat.roughness.texture_url;
@@ -164,7 +170,7 @@ void ModelLoading::setGLMaterialFromWorldMaterial(const WorldMaterial& mat, int 
 
 	opengl_mat.emission_linear_rgb = sanitiseAndConvertToLinearEmissionColour(mat.emission_rgb);
 	opengl_mat.emission_tex_path = mat.emission_texture_url;
-	opengl_mat.emission_scale = sanitiseEmissionLuminance(mat.emission_lum_flux_or_lum) * (1.0e-9f / (683.002f * 106.856e-9f)); // See comments above
+	opengl_mat.emission_scale = emissionScaleForLuminance(sanitiseEmissionLuminance(mat.emission_lum_flux_or_lum));
 
 
 	if(!mat.emission_texture_url.empty())

@@ -11,6 +11,8 @@ Copyright Glare Technologies Limited 2024 -
 #include "../shared/ResourceManager.h"
 #include "../shared/RateLimiter.h"
 #include "LuaScriptUIFunctions.h"
+#include "LuaParticleFunctions.h"
+#include "LuaStringAtoms.h"
 #include "WorldObject.h"
 #include "MessageUtils.h"
 #include "Protocol.h"
@@ -38,84 +40,11 @@ Copyright Glare Technologies Limited 2024 -
 #include <BufferViewInStream.h>
 
 
-// String atom tables.  Used for fast selection of table fields without having to do string comparisons.
+// String atom table.  The atoms are defined in LuaStringAtoms.h.
 struct StringAtom
 {
-	const char* str;
+	string_view str;
 	int atom;
-};
-
-enum StringAtomEnum
-{
-	// Common
-	Atom_uid,
-	Atom_idx,
-
-	// WorldObject
-	Atom_model_url,
-	Atom_pos,
-	Atom_axis,
-	Atom_angle,
-	Atom_scale,
-	Atom_collidable,
-	Atom_dynamic,
-	Atom_sensor,
-	Atom_content,
-	Atom_target_url,
-	Atom_video_autoplay,
-	Atom_video_loop,
-	Atom_video_muted,
-	Atom_mass,
-	Atom_friction,
-	Atom_restitution,
-	Atom_centre_of_mass_offset_os,
-	Atom_audio_source_url,
-	Atom_audio_volume,
-	Atom_getNumMaterials,
-	Atom_getMaterial,
-	Atom_script,
-	Atom_audio_loop,
-	Atom_materials,
-	Atom_playAudio, // resets cur read index to start of audio, starts playing the audio (unpauses if paused)
-	Atom_isPlayingAudio,
-	Atom_playSound, // Play a sound identified by a resource URL
-	Atom_startPlayingAnimation,
-	Atom_getAnimationIndex,
-	Atom_moveTo,
-	Atom_rotateTo,
-
-	// Object, Avatar
-	Atom_linear_velocity,
-
-	// WorldMaterial
-	Atom_colour,
-	Atom_colour_texture_url,
-	Atom_emission_rgb,
-	Atom_emission_texture_url,
-	Atom_normal_map_url,
-	Atom_roughness_val,
-	Atom_roughness_texture_url,
-	Atom_metallic_fraction_val,
-	Atom_opacity_val,
-	Atom_tex_matrix,
-	Atom_emission_lum_flux_or_lum,
-	Atom_hologram,
-	Atom_double_sided,
-
-	// Avatar
-	Atom_name,
-	Atom_vehicle_inside,
-
-	// Events
-	Atom_onUserUsedObject,
-	Atom_onUserTouchedObject,
-	Atom_onUserMovedNearToObject,
-	Atom_onUserMovedAwayFromObject,
-	Atom_onUserEnteredParcel,
-	Atom_onUserExitedParcel,
-	Atom_onUserEnteredVehicle,
-	Atom_onUserExitedVehicle,
-	Atom_onChatMessage,
 };
 
 static StringAtom string_atoms[] = 
@@ -187,6 +116,29 @@ static StringAtom string_atoms[] =
 	StringAtom({"onUserEnteredVehicle",		Atom_onUserEnteredVehicle,		}),
 	StringAtom({"onUserExitedVehicle",		Atom_onUserExitedVehicle,		}),
 	StringAtom({"onChatMessage",			Atom_onChatMessage,				}),
+
+	// Particles
+	StringAtom({"object",					Atom_object,					}),
+	StringAtom({"offset",					Atom_offset,					}),
+	StringAtom({"destroy",					Atom_destroy,					}),
+	StringAtom({"num_particles",			Atom_num_particles,				}),
+	StringAtom({"emit_radius",				Atom_emit_radius,				}),
+	StringAtom({"velocity",					Atom_velocity,					}),
+	StringAtom({"velocity_spread",			Atom_velocity_spread,			}),
+	StringAtom({"buoyancy",					Atom_buoyancy,					}),
+	StringAtom({"drag",						Atom_drag,						}),
+	StringAtom({"min_life",					Atom_min_life,					}),
+	StringAtom({"max_life",					Atom_max_life,					}),
+	StringAtom({"start_radius",				Atom_start_radius,				}),
+	StringAtom({"end_radius",				Atom_end_radius,				}),
+	StringAtom({"start_albedo",				Atom_start_albedo,				}),
+	StringAtom({"end_albedo",				Atom_end_albedo,				}),
+	StringAtom({"start_alpha",				Atom_start_alpha,				}),
+	StringAtom({"end_alpha",				Atom_end_alpha,					}),
+	StringAtom({"start_emission_colour",	Atom_start_emission_colour,		}),
+	StringAtom({"end_emission_colour",		Atom_end_emission_colour,		}),
+	StringAtom({"start_luminance",			Atom_start_luminance,			}),
+	StringAtom({"end_luminance",			Atom_end_luminance,				}),
 };
 
 
@@ -301,14 +253,6 @@ static std::string errorContextString(lua_State* state)
 }
 
 
-static void checkNumArgs(lua_State* state, int num_args_required)
-{
-	const int num_args = lua_gettop(state);
-	if(num_args < num_args_required)
-		throw glare::Exception("Expected " + toString(num_args_required) + " arg(s) to function, got " + toString(num_args) + "." + errorContextString(state));
-}
-
-
 static SubstrataLuaScript* getSubstrataLuaScript(lua_State* state)
 {
 	return static_cast<SubstrataLuaScript*>(static_cast<LuaScript*>(lua_getthreaddata(state)));
@@ -341,7 +285,7 @@ static int createObject(lua_State* state)
 	// Expected args:
 	// Arg 1: ob_params : Table
 
-	checkNumArgs(state, /*num_args_required*/1);
+	LuaUtils::checkNumArgs(state, /*num_args_required*/1);
 	LuaUtils::checkValueIsTable(state, /*index=*/1);
 
 	const int ob_params_table_index = 1;
@@ -385,6 +329,14 @@ static int createObject(lua_State* state)
 		throw glare::Exception("Invalid scale: infinite, NaN or approximately zero");
 
 	checkTransformOK(ob.ptr()); // Throws glare::Exception if not
+
+	// Optional onDestroyed callback.  Just checked here: the reference to it is only taken once the object is created below, so there is nothing to free on the early returns.
+	{
+		const int on_destroyed_type = lua_rawgetfield(state, ob_params_table_index, "onDestroyed"); // Pushes onDestroyed field value
+		lua_pop(state, 1); // Pops onDestroyed field value
+		if((on_destroyed_type != LUA_TNIL) && (on_destroyed_type != LUA_TFUNCTION))
+			throw glare::Exception("createObject(): onDestroyed must be a function." + errorContextString(state));
+	}
 
 #if SERVER
 	// When an object can't be created for a reason other than invalid arguments (e.g. a limit is reached), return nil and print a warning,
@@ -491,6 +443,14 @@ static int createObject(lua_State* state)
 
 		creator_user->num_live_ephemeral_obs++;
 
+		// Store the onDestroyed callback, if given, in this script.  The server calls it just before removing the object, see Server.cpp.
+		if(lua_rawgetfield(state, ob_params_table_index, "onDestroyed") == LUA_TFUNCTION) // Pushes onDestroyed field value
+		{
+			sub_lua_script->on_destroyed_callbacks[ob->uid] = sub_lua_script->getRefToFunctionOnStack(state, /*index=*/-1); // References the function, stack unchanged
+			ob->creating_script_ob_uid = sub_lua_script->world_object->uid;
+		}
+		lua_pop(state, 1); // Pops onDestroyed field value
+
 		// The object is inserted into the world's object map, and its script created and run, by the server main loop on a later tick, not here.
 		// See ServerAllWorldsState::ephemeral_obs_pending_insert.
 		worlds_state->ephemeral_obs_pending_insert.push_back(ob_info);
@@ -508,8 +468,8 @@ static int createObject(lua_State* state)
 }
 
 
-// Find a WorldObject for the given UID.  Throws exception if no such object with UID found.
-static WorldObject* getWorldObjectForUID(SubstrataLuaScript* sub_lua_script, const UID uid)
+// Find a WorldObject for the given UID.  Returns nullptr if no such object with UID found.
+static WorldObject* findWorldObjectForUID(SubstrataLuaScript* sub_lua_script, const UID uid)
 {
 	// See if the UID is that of the sub_lua_script object, in which case we can use the sub_lua_script pointer and avoid the map lookup.
 	if(uid == sub_lua_script->world_object->uid)
@@ -524,7 +484,7 @@ static WorldObject* getWorldObjectForUID(SubstrataLuaScript* sub_lua_script, con
 
 			auto res = world_state->objects.find(uid);
 			if(res == world_state->objects.end())
-				throw glare::Exception("getObjectForUID(): No object with UID " + uid.toString());
+				return nullptr;
 
 			return res.getValue().ptr();
 		}
@@ -553,10 +513,20 @@ static WorldObject* getWorldObjectForUID(SubstrataLuaScript* sub_lua_script, con
 					return info.ob.ptr();
 			}
 
-			throw glare::Exception("getObjectForUID(): No object with UID " + uid.toString());
+			return nullptr;
 		}
 #endif
 	}
+}
+
+
+// Find a WorldObject for the given UID.  Throws exception if no such object with UID found.
+static WorldObject* getWorldObjectForUID(SubstrataLuaScript* sub_lua_script, const UID uid)
+{
+	WorldObject* ob = findWorldObjectForUID(sub_lua_script, uid);
+	if(!ob)
+		throw glare::Exception("getObjectForUID(): No object with UID " + uid.toString());
+	return ob;
 }
 
 
@@ -565,7 +535,7 @@ static int luaGetWorldObjectForUID(lua_State* state)
 	// Expected args:
 	// Arg 1: uid : Number
 
-	checkNumArgs(state, /*num_args_required*/1);
+	LuaUtils::checkNumArgs(state, /*num_args_required*/1);
 
 	const UID uid((uint64)LuaUtils::getDoubleArg(state, /*index=*/1));
 
@@ -578,12 +548,53 @@ static int luaGetWorldObjectForUID(lua_State* state)
 }
 
 
+// destroyObject(ob : Object)
+// Removes an object created by createObject(), before its lifetime is up.  Only objects created by scripts of the same user can be destroyed.
+// Does nothing if the object has already been removed, since a script can't know when an object's lifetime runs out.
+// Does nothing on the client, like createObject().
+static int destroyObject(lua_State* state)
+{
+	// Expected args:
+	// Arg 1: ob : Object
+
+	LuaUtils::checkNumArgs(state, /*num_args_required*/1);
+	LuaUtils::checkValueIsTable(state, /*index=*/1);
+
+	const UID uid((uint64)LuaUtils::getTableNumberField(state, /*table index=*/1, "uid"));
+
+#if SERVER
+	SubstrataLuaScript* sub_lua_script = getSubstrataLuaScript(state);
+
+	ServerAllWorldsState* worlds_state = sub_lua_script->server->world_state.ptr();
+	checkHoldWorldStateMutex(sub_lua_script, worlds_state);
+
+	WorldObject* ob = findWorldObjectForUID(sub_lua_script, uid); // Also finds objects created this tick that aren't in the object map yet.
+	if(!ob || (ob->state == WorldObject::State_Dead))
+		return 0; // Already removed.
+
+	if(!ob->isEphemeralScriptCreated())
+		throw glare::Exception("destroyObject(): Only objects created with createObject() can be destroyed." + errorContextString(state));
+	if(ob->creator_id != sub_lua_script->world_object->creator_id)
+		throw glare::Exception("destroyObject(): Only objects created by your own scripts can be destroyed." + errorContextString(state));
+
+	// The server main loop removes ephemeral objects whose die_time has passed, broadcasting ObjectDestroyed and destroying the object's script.
+	// So the object is removed at the end of this tick, rather than here, which may be while something is iterating over the object map, or
+	// inside the object's own script.  An object not yet inserted into the object map is inserted and then removed on the same tick.
+	ob->die_time = -std::numeric_limits<double>::infinity();
+#else
+	(void)uid;
+#endif
+
+	return 0; // Count of returned values
+}
+
+
 static int getCurrentTime(lua_State* state)
 {
 	// Expected args:
 	// none
 
-	checkNumArgs(state, /*num_args_required*/0);
+	LuaUtils::checkNumArgs(state, /*num_args_required*/0);
 
 	SubstrataLuaScript* sub_lua_script = getSubstrataLuaScript(state);
 
@@ -606,7 +617,7 @@ static int luaAddEventListener(lua_State* state)
 	// Arg 2: ob_uid : UID
 	// Arg 3: handler : Function
 
-	checkNumArgs(state, /*num_args_required*/3);
+	LuaUtils::checkNumArgs(state, /*num_args_required*/3);
 	if(lua_type(state, /*index=*/3) != LUA_TFUNCTION)
 		throw glare::Exception("createTimer(): arg 3 must be a function" + errorContextString(state));
 
@@ -740,7 +751,7 @@ static int showMessageToUser(lua_State* state)
 	// Arg 1: msg : String
 	// Arg 2: av : Avatar
 
-	checkNumArgs(state, /*num_args_required*/2);
+	LuaUtils::checkNumArgs(state, /*num_args_required*/2);
 
 	const std::string msg = LuaUtils::getString(state, /*index=*/1);
 
@@ -773,7 +784,7 @@ static int showMessage(lua_State* state)
 	// Expected args:
 	// Arg 1: msg : String
 
-	checkNumArgs(state, /*num_args_required*/1);
+	LuaUtils::checkNumArgs(state, /*num_args_required*/1);
 
 	[[maybe_unused]] const std::string msg = LuaUtils::getString(state, /*index=*/1);
 
@@ -797,7 +808,7 @@ static int objectStorageGetItem(lua_State* state)
 	// Expected args:
 	// Arg 1: key : String
 
-	checkNumArgs(state, /*num_args_required*/1);
+	LuaUtils::checkNumArgs(state, /*num_args_required*/1);
 
 	const std::string key_string = LuaUtils::getStringArg(state, /*index=*/1);
 
@@ -843,7 +854,7 @@ static int objectStorageSetItem(lua_State* state)
 	// Arg 1: key : string
 	// Arg 2: value : Any serialisable Lua object
 
-	checkNumArgs(state, /*num_args_required*/2);
+	LuaUtils::checkNumArgs(state, /*num_args_required*/2);
 
 	const std::string key_string = LuaUtils::getStringArg(state, /*index=*/1);
 	if(key_string.size() > 256)
@@ -911,7 +922,7 @@ static int doHTTPGetRequestAsync(lua_State* state)
 	//	  error_description : string
 	// }
 
-	checkNumArgs(state, /*num_args_required*/4);
+	LuaUtils::checkNumArgs(state, /*num_args_required*/4);
 
 	const std::string URL_string = LuaUtils::getStringArg(state, /*index=*/1);
 	LuaUtils::checkArgIsFunction(state, /*index=*/3);
@@ -985,7 +996,7 @@ static int doHTTPPostRequestAsync(lua_State* state)
 	//	  error_description : string
 	// }
 
-	checkNumArgs(state, /*num_args_required*/6);
+	LuaUtils::checkNumArgs(state, /*num_args_required*/6);
 
 	const std::string URL_string = LuaUtils::getStringArg(state, /*index=*/1);
 	const std::string post_content = LuaUtils::getStringArg(state, /*index=*/2);
@@ -1044,7 +1055,7 @@ static int getSecret(lua_State* state)
 	// Expected args:
 	// Arg 1: secret_name : string
 
-	checkNumArgs(state, /*num_args_required*/1);
+	LuaUtils::checkNumArgs(state, /*num_args_required*/1);
 
 	const std::string secret_name = LuaUtils::getStringArg(state, /*index=*/1);
 
@@ -1137,7 +1148,7 @@ static int parseJSON(lua_State* state)
 
 	// Returns lua object
 
-	checkNumArgs(state, /*num_args_required*/1);
+	LuaUtils::checkNumArgs(state, /*num_args_required*/1);
 
 	const std::string json_string = LuaUtils::getStringArg(state, /*index=*/1);
 
@@ -1163,9 +1174,10 @@ static int createTimer(lua_State* state)
 	// arg 2: interval_time_s : Number   The interval time, in seconds
 	// arg 3: repeating : bool
 
-	// Returns a timer handle : Number
+	// Returns a timer handle : Number.  If the script already has MAX_NUM_TIMERS timers, prints a warning and returns nil instead,
+	// rather than raising a Lua error, since an error would stop the script.
 
-	checkNumArgs(state, /*num_args_required*/3);
+	LuaUtils::checkNumArgs(state, /*num_args_required*/3);
 
 	if(lua_type(state, /*index=*/1) != LUA_TFUNCTION)
 		throw glare::Exception("createTimer(): arg 1 must be a function" + errorContextString(state));
@@ -1220,10 +1232,9 @@ static int createTimer(lua_State* state)
 
 	// If got here, there are no free timer slots
 	sub_lua_script->freeRefToFunction(onTimerEvent_ref); // Free the callback reference so we don't leak it
-	throw glare::Exception("createTimer(): Could not create timer, 4 timers already created." + errorContextString(state));
-//#else
-//	throw glare::Exception("createTimer(): todo on server.");
-//#endif
+	sub_lua_script->printRateLimitedWarning("createTimer(): Could not create timer, the script already has the maximum of " + toString(SubstrataLuaScript::MAX_NUM_TIMERS) + " timers.");
+	lua_pushnil(state); // Push nil as the timer handle
+	return 1; // Count of returned values
 }
 
 
@@ -1231,7 +1242,11 @@ static int destroyTimer(lua_State* state)
 {
 	// arg 1: timer_id : Number
 
-	checkNumArgs(state, /*num_args_required*/1);
+	LuaUtils::checkNumArgs(state, /*num_args_required*/1);
+
+	// createTimer() returns nil when it couldn't create a timer.  Destroying that does nothing.
+	if(lua_isnil(state, /*index=*/1))
+		return 0;
 
 	// Check the value is finite and in int range before converting it.  Also reject negative values, to avoid timer_id of -1 which is what destroyed timers have as IDs.
 	const double timer_id_double = LuaUtils::getDoubleArg(state, /*index=*/1);
@@ -1255,7 +1270,7 @@ static int getNumMaterials(lua_State* state)
 {
 	// arg 1: ob : WorldObject
 
-	checkNumArgs(state, /*num_args_required*/1);
+	LuaUtils::checkNumArgs(state, /*num_args_required*/1);
 
 	// Get object UID
 	const UID ob_uid((uint64)LuaUtils::getTableNumberField(state, /*table index=*/1, "uid"));
@@ -1292,7 +1307,7 @@ static int getMaterial(lua_State* state)
 	// arg 1: ob : WorldObject
 	// arg 2: index : Number
 
-	checkNumArgs(state, /*num_args_required*/2);
+	LuaUtils::checkNumArgs(state, /*num_args_required*/2);
 
 	// Get object UID
 	const UID ob_uid((uint64)LuaUtils::getTableNumberField(state, /*table index=*/1, "uid"));
@@ -1319,7 +1334,7 @@ static int playAudio(lua_State* state)
 {
 	// arg 1: ob : WorldObject
 
-	checkNumArgs(state, /*num_args_required*/1);
+	LuaUtils::checkNumArgs(state, /*num_args_required*/1);
 
 #if GUI_CLIENT
 	
@@ -1342,7 +1357,7 @@ static int isPlayingAudio(lua_State* state)
 {
 	// arg 1: ob : WorldObject
 
-	checkNumArgs(state, /*num_args_required*/1);
+	LuaUtils::checkNumArgs(state, /*num_args_required*/1);
 
 	bool is_playing = false;
 #if GUI_CLIENT
@@ -1368,7 +1383,7 @@ static int playSound(lua_State* state)
 	// arg 1: ob : WorldObject
 	// arg 2: resource_URL : String
 
-	checkNumArgs(state, /*num_args_required*/2);
+	LuaUtils::checkNumArgs(state, /*num_args_required*/2);
 
 	// The script runs on the server and on clients.  To avoid playing the sound twice:
 	// * A client plays the sound itself only if its own avatar triggered the event being handled (e.g. it touched the object), so the user hears it without network delay.
@@ -1421,7 +1436,7 @@ static int startPlayingAnimation(lua_State* state)
 	// arg 1: ob : WorldObject
 	// arg 2: animation_index : Number
 
-	checkNumArgs(state, /*num_args_required*/2);
+	LuaUtils::checkNumArgs(state, /*num_args_required*/2);
 
 #if GUI_CLIENT
 	
@@ -1461,7 +1476,7 @@ static int getAnimationIndex(lua_State* state)
 	// arg 1: ob : WorldObject
 	// arg 2: animation_name: String
 
-	checkNumArgs(state, /*num_args_required*/2);
+	LuaUtils::checkNumArgs(state, /*num_args_required*/2);
 
 	int result_anim_index = -1;
 #if GUI_CLIENT
@@ -1561,9 +1576,10 @@ static void scheduleOneShotServerCallback(SubstrataLuaScript* sub_lua_script, Lu
 		}
 	}
 
-	// No free timer slot.  Free the callback reference so we don't leak it, then report the error.
+	// No free timer slot.  Free the callback reference so we don't leak it, and warn rather than raising a Lua error, which would stop the script.
+	// The move itself has already been started, so it still happens; only the callback is lost.
 	sub_lua_script->freeRefToFunction(callback_ref);
-	throw glare::Exception("Could not register onCompleted callback: too many active timers/callbacks (max " + toString(SubstrataLuaScript::MAX_NUM_TIMERS) + ").");
+	sub_lua_script->printRateLimitedWarning("Could not register onCompleted callback, it won't be called: too many active timers/callbacks (max " + toString(SubstrataLuaScript::MAX_NUM_TIMERS) + ").");
 }
 #endif // SERVER
 
@@ -1705,7 +1721,7 @@ static int worldObjectClassIndexMetaMethod(lua_State* state)
 	// arg 2 is the key (method name)
 
 	assert(lua_gettop(state) == 2); // Should be 2 args.
-	checkNumArgs(state, 2);
+	LuaUtils::checkNumArgs(state, 2);
 
 	// Get object UID
 	const UID uid((uint64)LuaUtils::getTableNumberField(state, /*table index=*/1, "uid"));
@@ -1920,7 +1936,7 @@ static int worldObjectClassNewIndexMetaMethod(lua_State* state)
 	// Arg 3: value
 
 	assert(lua_gettop(state) == 3); // Should be 3 args.
-	checkNumArgs(state, 3);
+	LuaUtils::checkNumArgs(state, 3);
 	
 	// Get object UID
 	const UID uid((uint64)LuaUtils::getTableNumberField(state, /*table index=*/1, "uid"));
@@ -2130,7 +2146,7 @@ static int worldMaterialClassIndexMetaMethod(lua_State* state)
 	// arg 2 is the key (method name)
 
 	assert(lua_gettop(state) == 2); // Should be 2 args.
-	checkNumArgs(state, 2);
+	LuaUtils::checkNumArgs(state, 2);
 
 	// Get object UID from the world material table
 	//const UID uid((uint64)LuaUtils::getTableNumberField(state, /*table index=*/1, "uid"));
@@ -2225,7 +2241,7 @@ static int worldMaterialClassNewIndexMetaMethod(lua_State* state)
 	// Arg 3: value
 
 	assert(lua_gettop(state) == 3); // Should be 3 args.
-	checkNumArgs(state, 3);
+	LuaUtils::checkNumArgs(state, 3);
 	
 	// Get object UID from the world material table
 	//const UID uid((uint64)LuaUtils::getTableNumberField(state, /*table index=*/1, "uid"));
@@ -2336,7 +2352,7 @@ static int userClassIndexMetaMethod(lua_State* state)
 	// arg 2 is the key (field name)
 
 	assert(lua_gettop(state) == 2); // Should be 2 args.
-	checkNumArgs(state, 2);
+	LuaUtils::checkNumArgs(state, 2);
 
 	const UID uid((uint64)LuaUtils::getTableNumberField(state, /*table index=*/1, "uid"));
 
@@ -2407,7 +2423,7 @@ static int userClassNewIndexMetaMethod(lua_State* state)
 	// Arg 3: value
 
 	assert(lua_gettop(state) == 3); // Should be 3 args.
-	checkNumArgs(state, 3);
+	LuaUtils::checkNumArgs(state, 3);
 	
 	// Read key
 //	size_t stringlen = 0;
@@ -2432,7 +2448,7 @@ static int avatarClassIndexMetaMethod(lua_State* state)
 	// arg 2 is the key (field name)
 
 	assert(lua_gettop(state) == 2); // Should be 2 args.
-	checkNumArgs(state, 2);
+	LuaUtils::checkNumArgs(state, 2);
 
 	const UID avatar_uid((uint64)LuaUtils::getTableNumberField(state, /*table index=*/1, "uid"));
 
@@ -2572,9 +2588,9 @@ static int avatarClassNewIndexMetaMethod(lua_State* state)
 static int16_t glareLuaUserAtom(lua_State* L, const char* str, size_t stringlen)
 {
 	// conPrint("glareLuaUserAtom(): str: " + std::string(str, stringlen));
-
+	const string_view s(str, stringlen);
 	for(size_t i=0; i<staticArrayNumElems(string_atoms); ++i)
-		if(stringEqual(str, string_atoms[i].str))
+		if(s == string_atoms[i].str)
 			return (int16)string_atoms[i].atom;
 
 	return -1; // or use ATOM_UNDEF here?
@@ -2640,10 +2656,15 @@ SubstrataLuaVM::SubstrataLuaVM(const SubstrataLuaVMArgs& args)
 		lua_pushcfunction(lua_vm->state, createObject, /*debugname=*/"createObject");
 		lua_setglobal(lua_vm->state, "createObject"); // Pops a value from the stack and sets it as the new value of global name.
 
+		lua_pushcfunction(lua_vm->state, destroyObject, /*debugname=*/"destroyObject"); // Pushes the function
+		lua_setglobal(lua_vm->state, "destroyObject"); // Pops the function, sets it as global destroyObject
+
 		lua_pushcfunction(lua_vm->state, luaGetWorldObjectForUID, /*debugname=*/"getObjectForUID");
 		lua_setglobal(lua_vm->state, "getObjectForUID");
 
 		LuaScriptUIFunctions::registerGlobalFunctions(lua_vm->state);
+
+		LuaParticleFunctions::registerGlobalFunctions(lua_vm->state);
 	
 		lua_pushcfunction(lua_vm->state, getCurrentTime, /*debugname=*/"getCurrentTime");
 		lua_setglobal(lua_vm->state, "getCurrentTime");

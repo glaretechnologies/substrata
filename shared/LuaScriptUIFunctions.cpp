@@ -53,14 +53,6 @@ static std::string errorContextString(lua_State* state)
 }
 
 
-static void checkNumArgs(lua_State* state, int num_args_required)
-{
-	const int num_args = lua_gettop(state);
-	if(num_args < num_args_required)
-		throw glare::Exception("Expected " + toString(num_args_required) + " arg(s) to function, got " + toString(num_args) + "." + errorContextString(state));
-}
-
-
 static SubstrataLuaScript* getSubstrataLuaScript(lua_State* state)
 {
 	return static_cast<SubstrataLuaScript*>(static_cast<LuaScript*>(lua_getthreaddata(state)));
@@ -250,7 +242,7 @@ static int createUIImage(lua_State* state)
 	//   z : number            In [0, 1], higher values are drawn in front.  Default 0.
 	// Returns a widget handle.
 
-	checkNumArgs(state, /*num_args_required*/1);
+	LuaUtils::checkNumArgs(state, /*num_args_required*/1);
 	LuaUtils::checkValueIsTable(state, /*index=*/1);
 	warnAboutUnknownTableKeys(state, /*table index=*/1, "createUIImage", { "image_url", "size", "anchor", "offset", "visible", "z", "tooltip" });
 	const std::string tooltip = getUITooltipTableField(state, /*table index=*/1);
@@ -297,7 +289,7 @@ static int createUIButton(lua_State* state)
 	//   z : number            In [0, 1], higher values are drawn in front.  Default 0.
 	// Returns a widget handle.
 
-	checkNumArgs(state, /*num_args_required*/1);
+	LuaUtils::checkNumArgs(state, /*num_args_required*/1);
 	LuaUtils::checkValueIsTable(state, /*index=*/1);
 	warnAboutUnknownTableKeys(state, /*table index=*/1, "createUIButton", { "text", "image_url", "size", "onClick", "anchor", "offset", "visible", "z", "tooltip" });
 	const std::string tooltip = getUITooltipTableField(state, /*table index=*/1);
@@ -372,7 +364,7 @@ static int createUISlider(lua_State* state)
 	//   z : number            In [0, 1], higher values are drawn in front.  Default 0.
 	// Returns a widget handle.
 
-	checkNumArgs(state, /*num_args_required*/1);
+	LuaUtils::checkNumArgs(state, /*num_args_required*/1);
 	LuaUtils::checkValueIsTable(state, /*index=*/1);
 	warnAboutUnknownTableKeys(state, /*table index=*/1, "createUISlider", { "min", "max", "value", "onChange", "width", "anchor", "offset", "visible", "z", "tooltip" });
 	const std::string tooltip = getUITooltipTableField(state, /*table index=*/1);
@@ -436,7 +428,7 @@ static int createUISpinBox(lua_State* state)
 	//   z : number            In [0, 1], higher values are drawn in front.  Default 0.
 	// Returns a widget handle.
 
-	checkNumArgs(state, /*num_args_required*/1);
+	LuaUtils::checkNumArgs(state, /*num_args_required*/1);
 	LuaUtils::checkValueIsTable(state, /*index=*/1);
 	warnAboutUnknownTableKeys(state, /*table index=*/1, "createUISpinBox", { "min", "max", "value", "step", "decimals", "onChange", "width", "anchor", "offset", "visible", "z", "tooltip" });
 	const std::string tooltip = getUITooltipTableField(state, /*table index=*/1);
@@ -501,7 +493,7 @@ static int createUICheckBox(lua_State* state)
 	//   z : number            In [0, 1], higher values are drawn in front.  Default 0.
 	// Returns a widget handle.
 
-	checkNumArgs(state, /*num_args_required*/1);
+	LuaUtils::checkNumArgs(state, /*num_args_required*/1);
 	LuaUtils::checkValueIsTable(state, /*index=*/1);
 	warnAboutUnknownTableKeys(state, /*table index=*/1, "createUICheckBox", { "checked", "onChange", "anchor", "offset", "visible", "z", "tooltip" });
 	const std::string tooltip = getUITooltipTableField(state, /*table index=*/1);
@@ -552,7 +544,7 @@ static int createUIDropDown(lua_State* state)
 	//   z : number            In [0, 1], higher values are drawn in front.  Default 0.
 	// Returns a widget handle.
 
-	checkNumArgs(state, /*num_args_required*/1);
+	LuaUtils::checkNumArgs(state, /*num_args_required*/1);
 	LuaUtils::checkValueIsTable(state, /*index=*/1);
 	warnAboutUnknownTableKeys(state, /*table index=*/1, "createUIDropDown", { "options", "value", "onChange", "width", "anchor", "offset", "visible", "z", "tooltip" });
 	const std::string tooltip = getUITooltipTableField(state, /*table index=*/1);
@@ -636,7 +628,7 @@ static int createUILineEdit(lua_State* state)
 	//   z : number            In [0, 1], higher values are drawn in front.  Default 0.
 	// Returns a widget handle.
 
-	checkNumArgs(state, /*num_args_required*/1);
+	LuaUtils::checkNumArgs(state, /*num_args_required*/1);
 	LuaUtils::checkValueIsTable(state, /*index=*/1);
 	warnAboutUnknownTableKeys(state, /*table index=*/1, "createUILineEdit", { "text", "onChange", "onEnter", "width", "anchor", "offset", "visible", "z", "tooltip" });
 	const std::string tooltip = getUITooltipTableField(state, /*table index=*/1);
@@ -699,7 +691,7 @@ static int createUILabel(lua_State* state)
 	//   z : number                 In [0, 1], higher values are drawn in front.  Default 0.
 	// Returns a widget handle.
 
-	checkNumArgs(state, /*num_args_required*/1);
+	LuaUtils::checkNumArgs(state, /*num_args_required*/1);
 	LuaUtils::checkValueIsTable(state, /*index=*/1);
 	warnAboutUnknownTableKeys(state, /*table index=*/1, "createUILabel", { "text", "text_colour", "font_size", "background_colour", "background_alpha", "size", "anchor", "offset", "visible", "z", "tooltip" });
 	const std::string tooltip = getUITooltipTableField(state, /*table index=*/1);
@@ -751,7 +743,7 @@ static int createUIGrid(lua_State* state)
 	//   z : number                 In [0, 1], higher values are drawn in front.  Default 0.
 	// Returns a widget handle.  Add widgets with grid:setCell(column, row, widget) or grid:addRow(widget).
 
-	checkNumArgs(state, /*num_args_required*/1);
+	LuaUtils::checkNumArgs(state, /*num_args_required*/1);
 	LuaUtils::checkValueIsTable(state, /*index=*/1);
 	warnAboutUnknownTableKeys(state, /*table index=*/1, "createUIGrid", { "background_colour", "background_alpha", "interior_padding", "edge_padding", "anchor", "offset", "visible", "z", "tooltip" });
 	const std::string tooltip = getUITooltipTableField(state, /*table index=*/1);
@@ -799,7 +791,7 @@ static int createUIWindow(lua_State* state)
 	//   z : number                 In [0, 1], higher values are drawn in front.  Default 0.
 	// Returns a widget handle.  Set the window contents with window:setBody(widget), e.g. with a grid.
 
-	checkNumArgs(state, /*num_args_required*/1);
+	LuaUtils::checkNumArgs(state, /*num_args_required*/1);
 	LuaUtils::checkValueIsTable(state, /*index=*/1);
 	warnAboutUnknownTableKeys(state, /*table index=*/1, "createUIWindow", { "title", "background_colour", "background_alpha", "padding", "onClose", "anchor", "offset", "visible", "z", "tooltip" });
 	const std::string tooltip = getUITooltipTableField(state, /*table index=*/1);
@@ -863,7 +855,7 @@ static int gridSetCell(lua_State* state)
 	// Arg 3: row : number
 	// Arg 4: widget handle, or nil
 
-	checkNumArgs(state, /*num_args_required*/3);
+	LuaUtils::checkNumArgs(state, /*num_args_required*/3);
 	LuaUtils::checkValueIsTable(state, /*index=*/1);
 
 	[[maybe_unused]] const int column = getGridIndexArg(state, /*index=*/2);
@@ -892,7 +884,7 @@ static int gridAddRow(lua_State* state)
 	// Arg 1: grid handle
 	// Arg 2: widget handle
 
-	checkNumArgs(state, /*num_args_required*/2);
+	LuaUtils::checkNumArgs(state, /*num_args_required*/2);
 	LuaUtils::checkValueIsTable(state, /*index=*/1);
 	LuaUtils::checkValueIsTable(state, /*index=*/2);
 
@@ -912,7 +904,7 @@ static int windowSetBody(lua_State* state)
 	// Arg 1: window handle
 	// Arg 2: widget handle, or nil
 
-	checkNumArgs(state, /*num_args_required*/1);
+	LuaUtils::checkNumArgs(state, /*num_args_required*/1);
 	LuaUtils::checkValueIsTable(state, /*index=*/1);
 
 	const bool clear_body = lua_isnoneornil(state, /*index=*/2);
@@ -936,7 +928,7 @@ static int destroyUIWidget(lua_State* state)
 {
 	// Arg 1: widget handle
 
-	checkNumArgs(state, /*num_args_required*/1);
+	LuaUtils::checkNumArgs(state, /*num_args_required*/1);
 	LuaUtils::checkValueIsTable(state, /*index=*/1);
 
 #if GUI_CLIENT
@@ -956,7 +948,7 @@ static int scriptUIWidgetIndexMetaMethod(lua_State* state)
 {
 	// Arg 1: handle table
 	// Arg 2: key
-	checkNumArgs(state, 2);
+	LuaUtils::checkNumArgs(state, 2);
 
 	const char* key_str = lua_tolstring(state, /*index=*/2, /*stringlen=*/NULL); // May return NULL if not a string
 	if(!key_str)
@@ -1083,7 +1075,7 @@ static int scriptUIWidgetNewIndexMetaMethod(lua_State* state)
 	// Arg 1: handle table
 	// Arg 2: key
 	// Arg 3: value
-	checkNumArgs(state, 3);
+	LuaUtils::checkNumArgs(state, 3);
 
 	const char* key_str = lua_tolstring(state, /*index=*/2, /*stringlen=*/NULL); // May return NULL if not a string
 	if(!key_str)

@@ -88,6 +88,11 @@ SET(shared_files
 ../shared/SubstrataLuaVM.h
 ../shared/LuaScriptUIFunctions.cpp
 ../shared/LuaScriptUIFunctions.h
+../shared/LuaParticleFunctions.cpp
+../shared/LuaParticleFunctions.h
+../shared/LuaStringAtoms.h
+../shared/ParticleParams.cpp
+../shared/ParticleParams.h
 ../shared/SubstrataLuaScript.cpp
 ../shared/SubstrataLuaScript.h
 ../shared/ScriptTimerQueue.cpp

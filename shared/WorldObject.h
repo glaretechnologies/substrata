@@ -58,6 +58,7 @@ class GLUITextView;
 class UInt8ComponentValueTraits;
 template <class V, class ComponentValueTraits> class ImageMap;
 namespace pugi { class xml_node; }
+class SharedParticleParams;
 
 
 class Voxel
@@ -303,9 +304,10 @@ public:
 		// For ObjectType_GearItem, target_url holds the gear item name, content holds the description, and type_data.gear_item_data.gear_item_id holds the GearItem UID.
 		ObjectType_Splat = 10, // A Gaussian splat cloud.  model_url points at a .sog file, which decodes to GaussianSplatData rather than a BatchedMesh.
 		// ObjectType_Splat objects have no materials, always have max_model_lod_level 0, and are rendered by GaussianSplatRenderer, not via opengl_engine_ob (which is null for them).
-		ObjectType_Group = 11
+		ObjectType_Group = 11,
+		ObjectType_ParticleEmitter = 12 // Emits particles (smoke, fire etc.)
 	};
-	static const uint64 NUM_OBJECT_TYPES = 12;
+	static const uint64 NUM_OBJECT_TYPES = 13;
 
 	static std::string objectTypeString(ObjectType t);
 	static ObjectType objectTypeForString(const string_view ob_type_string);
@@ -530,6 +532,11 @@ public:
 	// Declared as uint64 rather than GaussianSplatRenderer::Handle to avoid pulling the opengl headers into this shared header.
 	uint64 splat_handle;
 
+	// For ObjectType_ParticleEmitter objects: the ParticleRenderer::Handle for this object's emitter, or 0 (ParticleRenderer::invalid_handle) if none.
+	// Declared as uint64 rather than ParticleRenderer::Handle to avoid pulling the opengl headers into this shared header.
+	uint64 particle_emitter_handle;
+	int particle_emitter_num_particles; // The num_particles the emitter was added with.  ParticleRenderer can't change it on an existing emitter, so the emitter is re-added when it changes.
+
 	Reference<GLObject> edit_aabb; // Visualisation of the object bounding box, for editing, for decal objects etc.
 
 	Reference<GLObject> diagnostics_gl_ob; // For diagnostics visualisation
@@ -634,6 +641,10 @@ public:
 
 #if SERVER
 	double die_time; // For ephemeral objects, the server.getCurrentGlobalTime() at which time they should be deleted.  Ephemeral state, not serialised.
+
+	// For ephemeral objects created with an onDestroyed callback, the UID of the object whose script called createObject().  That script holds the callback,
+	// see SubstrataLuaScript::on_destroyed_callbacks.  Invalid otherwise, and reset once the callback has been called.  Ephemeral state, not serialised.
+	UID creating_script_ob_uid;
 #endif
 
 private:
@@ -641,6 +652,8 @@ private:
 	Reference<glare::SharedImmutableArray<uint8> > compressed_voxels;
 public:
 	uint64 compressed_voxels_hash;
+
+	Reference<SharedParticleParams> particle_params; // Data for ObjectType_ParticleEmitter objects.  Kept as a separate object so as not to waste space for other object types.
 
 	glare::FastPoolAllocator* allocator; // Non-null if this object was allocated from the allocator
 	int allocation_index;

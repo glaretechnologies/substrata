@@ -17,6 +17,7 @@ Copyright Glare Technologies Limited 2024 -
 #include <utils/WeakRefCounted.h>
 #include <utils/UniqueRef.h>
 #include <utils/string_view.h>
+#include <map>
 #include <memory>
 #include <set>
 class SubstrataLuaVM;
@@ -78,6 +79,12 @@ public:
 
 	void destroyTimer(int timer_index, int timer_id);
 
+#if SERVER
+	// Calls the onDestroyed callback this script passed to createObject() for the object with UID ob_uid, if there is one, with the object as its argument,
+	// then frees the callback.  Called just before the object is removed from its world's object map, so the object can still be read.
+	void doOnEphemeralObjectDestroyed(UID ob_uid, WorldStateLock& world_state_lock) noexcept;
+#endif
+
 	void doOnError(LuaVM::LuaValueRef onError_ref, int error_code, const std::string& error_description, WorldStateLock& world_state_lock) noexcept;
 	void doOnDone(LuaVM::LuaValueRef onDone_ref, Reference<LuaHTTPRequestResult> result, WorldStateLock& world_state_lock) noexcept;
 
@@ -107,7 +114,6 @@ public:
 
 //private:
 	void removeScriptUIWidgets(); // Removes any UI widgets the script created (client only).
-
 #if GUI_CLIENT
 	// Called before running a handler for the event.  Sets ui_activated if the event is an interaction of the local user that activates the script's UI.
 	void activateUIForObjectEvent(UID avatar_uid, UID ob_uid, WorldStateLock& world_state_lock); // For use, touch and enter-vehicle events on the object with UID ob_uid.
@@ -166,6 +172,12 @@ public:
 
 #if SERVER
 	RateLimiter play_sound_rate_limiter; // Limits how often this script can broadcast ScriptPlaySound messages.
+
+	// onDestroyed callbacks passed to createObject() by this script, keyed by the created object's UID.  Freed when called, or when this script is destroyed,
+	// so a script that is reloaded or destroyed before its objects are removed doesn't get their callbacks.  The number of entries is bounded by the
+	// per-user ephemeral object limit.
+	std::map<UID, LuaVM::LuaValueRef> on_destroyed_callbacks;
 #endif
+	RateLimiter emit_particles_rate_limiter; // Limits how often this script can emit particle bursts with emitParticles().  On the server, how often it can broadcast ScriptEmitParticleBurst messages.
 	RateLimiter warning_rate_limiter; // Limits how often warnings are printed.
 };

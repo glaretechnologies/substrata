@@ -1,0 +1,569 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>ParticleParamsEditor</class>
+ <widget class="QWidget" name="ParticleParamsEditor">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>400</width>
+    <height>600</height>
+   </rect>
+  </property>
+  <property name="windowTitle">
+   <string>Form</string>
+  </property>
+  <layout class="QFormLayout" name="formLayout">
+   <property name="leftMargin">
+    <number>0</number>
+   </property>
+   <property name="topMargin">
+    <number>0</number>
+   </property>
+   <property name="rightMargin">
+    <number>0</number>
+   </property>
+   <property name="bottomMargin">
+    <number>0</number>
+   </property>
+   <item row="0" column="0">
+    <widget class="QLabel" name="numParticlesLabel">
+     <property name="toolTip">
+      <string>Maximum number of particles alive at once</string>
+     </property>
+     <property name="text">
+      <string>Num particles</string>
+     </property>
+    </widget>
+   </item>
+   <item row="0" column="1">
+    <widget class="QSpinBox" name="numParticlesSpinBox">
+     <property name="toolTip">
+      <string>Maximum number of particles alive at once</string>
+     </property>
+     <property name="minimum">
+      <number>1</number>
+     </property>
+     <property name="maximum">
+      <number>10000</number>
+     </property>
+     <property name="singleStep">
+      <number>10</number>
+     </property>
+    </widget>
+   </item>
+   <item row="1" column="0">
+    <widget class="QLabel" name="emitRadiusLabel">
+     <property name="toolTip">
+      <string>Particles are born at random positions inside a ball of this radius around the emitter</string>
+     </property>
+     <property name="text">
+      <string>Emit radius</string>
+     </property>
+    </widget>
+   </item>
+   <item row="1" column="1">
+    <widget class="IndigoDoubleSpinBox" name="emitRadiusDoubleSpinBox">
+     <property name="toolTip">
+      <string>Particles are born at random positions inside a ball of this radius around the emitter</string>
+     </property>
+     <property name="suffix">
+      <string> m</string>
+     </property>
+     <property name="maximum">
+      <double>100.000000000000000</double>
+     </property>
+     <property name="singleStep">
+      <double>0.100000000000000</double>
+     </property>
+    </widget>
+   </item>
+   <item row="2" column="0">
+    <widget class="QLabel" name="velocityLabel">
+     <property name="toolTip">
+      <string>Initial velocity of particles, in object space, so it turns with the object</string>
+     </property>
+     <property name="text">
+      <string>Velocity (m/s)</string>
+     </property>
+    </widget>
+   </item>
+   <item row="2" column="1">
+    <widget class="QWidget" name="velocityWidget" native="true">
+     <layout class="QHBoxLayout" name="velocityHorizontalLayout">
+      <property name="leftMargin">
+       <number>0</number>
+      </property>
+      <property name="topMargin">
+       <number>0</number>
+      </property>
+      <property name="rightMargin">
+       <number>0</number>
+      </property>
+      <property name="bottomMargin">
+       <number>0</number>
+      </property>
+      <item>
+       <widget class="IndigoDoubleSpinBox" name="velocityXDoubleSpinBox">
+        <property name="minimum">
+         <double>-1000.000000000000000</double>
+        </property>
+        <property name="maximum">
+         <double>1000.000000000000000</double>
+        </property>
+        <property name="singleStep">
+         <double>0.100000000000000</double>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="IndigoDoubleSpinBox" name="velocityYDoubleSpinBox">
+        <property name="minimum">
+         <double>-1000.000000000000000</double>
+        </property>
+        <property name="maximum">
+         <double>1000.000000000000000</double>
+        </property>
+        <property name="singleStep">
+         <double>0.100000000000000</double>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="IndigoDoubleSpinBox" name="velocityZDoubleSpinBox">
+        <property name="minimum">
+         <double>-1000.000000000000000</double>
+        </property>
+        <property name="maximum">
+         <double>1000.000000000000000</double>
+        </property>
+        <property name="singleStep">
+         <double>0.100000000000000</double>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item row="3" column="0">
+    <widget class="QLabel" name="velocitySpreadLabel">
+     <property name="toolTip">
+      <string>Random variation in initial velocity: the standard deviation of each velocity component</string>
+     </property>
+     <property name="text">
+      <string>Velocity spread</string>
+     </property>
+    </widget>
+   </item>
+   <item row="3" column="1">
+    <widget class="IndigoDoubleSpinBox" name="velocitySpreadDoubleSpinBox">
+     <property name="toolTip">
+      <string>Random variation in initial velocity: the standard deviation of each velocity component</string>
+     </property>
+     <property name="suffix">
+      <string> m/s</string>
+     </property>
+     <property name="maximum">
+      <double>1000.000000000000000</double>
+     </property>
+     <property name="singleStep">
+      <double>0.100000000000000</double>
+     </property>
+    </widget>
+   </item>
+   <item row="4" column="0">
+    <widget class="QLabel" name="buoyancyLabel">
+     <property name="toolTip">
+      <string>Upward force on a particle, as a multiple of its weight.  0 falls under gravity (sparks, debris, snow: use drag to slow the fall), 1 floats, above 1 rises (smoke, steam, flames)</string>
+     </property>
+     <property name="text">
+      <string>Buoyancy</string>
+     </property>
+    </widget>
+   </item>
+   <item row="4" column="1">
+    <widget class="IndigoDoubleSpinBox" name="buoyancyDoubleSpinBox">
+     <property name="toolTip">
+      <string>Upward force on a particle, as a multiple of its weight.  0 falls under gravity (sparks, debris, snow: use drag to slow the fall), 1 floats, above 1 rises (smoke, steam, flames)</string>
+     </property>
+     <property name="maximum">
+      <double>2.000000000000000</double>
+     </property>
+     <property name="singleStep">
+      <double>0.010000000000000</double>
+     </property>
+    </widget>
+   </item>
+   <item row="5" column="0">
+    <widget class="QLabel" name="dragLabel">
+     <property name="toolTip">
+      <string>Fraction of speed lost per second</string>
+     </property>
+     <property name="text">
+      <string>Drag</string>
+     </property>
+    </widget>
+   </item>
+   <item row="5" column="1">
+    <widget class="IndigoDoubleSpinBox" name="dragDoubleSpinBox">
+     <property name="toolTip">
+      <string>Fraction of speed lost per second</string>
+     </property>
+     <property name="suffix">
+      <string> /s</string>
+     </property>
+     <property name="maximum">
+      <double>100.000000000000000</double>
+     </property>
+     <property name="singleStep">
+      <double>0.100000000000000</double>
+     </property>
+    </widget>
+   </item>
+   <item row="6" column="0">
+    <widget class="QLabel" name="minLifeLabel">
+     <property name="toolTip">
+      <string>Each particle lives for a random time between the min and max life</string>
+     </property>
+     <property name="text">
+      <string>Min life</string>
+     </property>
+    </widget>
+   </item>
+   <item row="6" column="1">
+    <widget class="IndigoDoubleSpinBox" name="minLifeDoubleSpinBox">
+     <property name="toolTip">
+      <string>Each particle lives for a random time between the min and max life</string>
+     </property>
+     <property name="suffix">
+      <string> s</string>
+     </property>
+     <property name="minimum">
+      <double>0.010000000000000</double>
+     </property>
+     <property name="maximum">
+      <double>60.000000000000000</double>
+     </property>
+     <property name="singleStep">
+      <double>0.100000000000000</double>
+     </property>
+    </widget>
+   </item>
+   <item row="7" column="0">
+    <widget class="QLabel" name="maxLifeLabel">
+     <property name="toolTip">
+      <string>Each particle lives for a random time between the min and max life</string>
+     </property>
+     <property name="text">
+      <string>Max life</string>
+     </property>
+    </widget>
+   </item>
+   <item row="7" column="1">
+    <widget class="IndigoDoubleSpinBox" name="maxLifeDoubleSpinBox">
+     <property name="toolTip">
+      <string>Each particle lives for a random time between the min and max life</string>
+     </property>
+     <property name="suffix">
+      <string> s</string>
+     </property>
+     <property name="minimum">
+      <double>0.010000000000000</double>
+     </property>
+     <property name="maximum">
+      <double>60.000000000000000</double>
+     </property>
+     <property name="singleStep">
+      <double>0.100000000000000</double>
+     </property>
+    </widget>
+   </item>
+   <item row="8" column="0">
+    <widget class="QLabel" name="startRadiusLabel">
+     <property name="toolTip">
+      <string>Particle radius when born</string>
+     </property>
+     <property name="text">
+      <string>Start radius</string>
+     </property>
+    </widget>
+   </item>
+   <item row="8" column="1">
+    <widget class="IndigoDoubleSpinBox" name="startRadiusDoubleSpinBox">
+     <property name="toolTip">
+      <string>Particle radius when born</string>
+     </property>
+     <property name="suffix">
+      <string> m</string>
+     </property>
+     <property name="maximum">
+      <double>100.000000000000000</double>
+     </property>
+     <property name="singleStep">
+      <double>0.010000000000000</double>
+     </property>
+    </widget>
+   </item>
+   <item row="9" column="0">
+    <widget class="QLabel" name="endRadiusLabel">
+     <property name="toolTip">
+      <string>Particle radius when it dies</string>
+     </property>
+     <property name="text">
+      <string>End radius</string>
+     </property>
+    </widget>
+   </item>
+   <item row="9" column="1">
+    <widget class="IndigoDoubleSpinBox" name="endRadiusDoubleSpinBox">
+     <property name="toolTip">
+      <string>Particle radius when it dies</string>
+     </property>
+     <property name="suffix">
+      <string> m</string>
+     </property>
+     <property name="maximum">
+      <double>100.000000000000000</double>
+     </property>
+     <property name="singleStep">
+      <double>0.010000000000000</double>
+     </property>
+    </widget>
+   </item>
+   <item row="10" column="0">
+    <widget class="QLabel" name="startAlbedoLabel">
+     <property name="toolTip">
+      <string>Colour of the particle when born, lit by the sun and sky</string>
+     </property>
+     <property name="text">
+      <string>Start albedo</string>
+     </property>
+    </widget>
+   </item>
+   <item row="10" column="1">
+    <widget class="QPushButton" name="startAlbedoPushButton">
+     <property name="sizePolicy">
+      <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+       <horstretch>0</horstretch>
+       <verstretch>0</verstretch>
+      </sizepolicy>
+     </property>
+     <property name="minimumSize">
+      <size>
+       <width>30</width>
+       <height>30</height>
+      </size>
+     </property>
+     <property name="toolTip">
+      <string>Colour of the particle when born, lit by the sun and sky</string>
+     </property>
+     <property name="text">
+      <string/>
+     </property>
+    </widget>
+   </item>
+   <item row="11" column="0">
+    <widget class="QLabel" name="endAlbedoLabel">
+     <property name="toolTip">
+      <string>Colour of the particle when it dies, lit by the sun and sky</string>
+     </property>
+     <property name="text">
+      <string>End albedo</string>
+     </property>
+    </widget>
+   </item>
+   <item row="11" column="1">
+    <widget class="QPushButton" name="endAlbedoPushButton">
+     <property name="sizePolicy">
+      <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+       <horstretch>0</horstretch>
+       <verstretch>0</verstretch>
+      </sizepolicy>
+     </property>
+     <property name="minimumSize">
+      <size>
+       <width>30</width>
+       <height>30</height>
+      </size>
+     </property>
+     <property name="toolTip">
+      <string>Colour of the particle when it dies, lit by the sun and sky</string>
+     </property>
+     <property name="text">
+      <string/>
+     </property>
+    </widget>
+   </item>
+   <item row="12" column="0">
+    <widget class="QLabel" name="startAlphaLabel">
+     <property name="toolTip">
+      <string>Opacity of the particle when born.  Use 0 for particles that only emit light, like sparks and fire</string>
+     </property>
+     <property name="text">
+      <string>Start alpha</string>
+     </property>
+    </widget>
+   </item>
+   <item row="12" column="1">
+    <widget class="RealControl" name="startAlphaRealControl">
+     <property name="toolTip">
+      <string>Opacity of the particle when born.  Use 0 for particles that only emit light, like sparks and fire</string>
+     </property>
+     <property name="maximum">
+      <double>1.000000000000000</double>
+     </property>
+     <property name="singleStep">
+      <double>0.100000000000000</double>
+     </property>
+    </widget>
+   </item>
+   <item row="13" column="0">
+    <widget class="QLabel" name="endAlphaLabel">
+     <property name="toolTip">
+      <string>Opacity of the particle when it dies</string>
+     </property>
+     <property name="text">
+      <string>End alpha</string>
+     </property>
+    </widget>
+   </item>
+   <item row="13" column="1">
+    <widget class="RealControl" name="endAlphaRealControl">
+     <property name="toolTip">
+      <string>Opacity of the particle when it dies</string>
+     </property>
+     <property name="maximum">
+      <double>1.000000000000000</double>
+     </property>
+     <property name="singleStep">
+      <double>0.100000000000000</double>
+     </property>
+    </widget>
+   </item>
+   <item row="14" column="0">
+    <widget class="QLabel" name="startEmissionColourLabel">
+     <property name="toolTip">
+      <string>Colour of the light the particle emits when born</string>
+     </property>
+     <property name="text">
+      <string>Start emission colour</string>
+     </property>
+    </widget>
+   </item>
+   <item row="14" column="1">
+    <widget class="QPushButton" name="startEmissionColourPushButton">
+     <property name="sizePolicy">
+      <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+       <horstretch>0</horstretch>
+       <verstretch>0</verstretch>
+      </sizepolicy>
+     </property>
+     <property name="minimumSize">
+      <size>
+       <width>30</width>
+       <height>30</height>
+      </size>
+     </property>
+     <property name="toolTip">
+      <string>Colour of the light the particle emits when born</string>
+     </property>
+     <property name="text">
+      <string/>
+     </property>
+    </widget>
+   </item>
+   <item row="15" column="0">
+    <widget class="QLabel" name="endEmissionColourLabel">
+     <property name="toolTip">
+      <string>Colour of the light the particle emits when it dies</string>
+     </property>
+     <property name="text">
+      <string>End emission colour</string>
+     </property>
+    </widget>
+   </item>
+   <item row="15" column="1">
+    <widget class="QPushButton" name="endEmissionColourPushButton">
+     <property name="sizePolicy">
+      <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+       <horstretch>0</horstretch>
+       <verstretch>0</verstretch>
+      </sizepolicy>
+     </property>
+     <property name="minimumSize">
+      <size>
+       <width>30</width>
+       <height>30</height>
+      </size>
+     </property>
+     <property name="toolTip">
+      <string>Colour of the light the particle emits when it dies</string>
+     </property>
+     <property name="text">
+      <string/>
+     </property>
+    </widget>
+   </item>
+   <item row="16" column="0">
+    <widget class="QLabel" name="startLuminanceLabel">
+     <property name="toolTip">
+      <string>Brightness of the light the particle emits when born.  0 for no emission</string>
+     </property>
+     <property name="text">
+      <string>Start luminance</string>
+     </property>
+    </widget>
+   </item>
+   <item row="16" column="1">
+    <widget class="IndigoDoubleSpinBox" name="startLuminanceDoubleSpinBox">
+     <property name="toolTip">
+      <string>Brightness of the light the particle emits when born.  0 for no emission</string>
+     </property>
+     <property name="suffix">
+      <string> nits</string>
+     </property>
+     <property name="maximum">
+      <double>100000000.000000000000000</double>
+     </property>
+    </widget>
+   </item>
+   <item row="17" column="0">
+    <widget class="QLabel" name="endLuminanceLabel">
+     <property name="toolTip">
+      <string>Brightness of the light the particle emits when it dies</string>
+     </property>
+     <property name="text">
+      <string>End luminance</string>
+     </property>
+    </widget>
+   </item>
+   <item row="17" column="1">
+    <widget class="IndigoDoubleSpinBox" name="endLuminanceDoubleSpinBox">
+     <property name="toolTip">
+      <string>Brightness of the light the particle emits when it dies</string>
+     </property>
+     <property name="suffix">
+      <string> nits</string>
+     </property>
+     <property name="maximum">
+      <double>100000000.000000000000000</double>
+     </property>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <customwidgets>
+  <customwidget>
+   <class>IndigoDoubleSpinBox</class>
+   <extends>QDoubleSpinBox</extends>
+   <header>../qt/IndigoDoubleSpinBox.h</header>
+  </customwidget>
+  <customwidget>
+   <class>RealControl</class>
+   <extends>QDoubleSpinBox</extends>
+   <header>../qt/RealControl.h</header>
+  </customwidget>
+ </customwidgets>
+ <resources/>
+ <connections/>
+</ui>

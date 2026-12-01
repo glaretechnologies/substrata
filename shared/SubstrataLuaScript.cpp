@@ -16,6 +16,7 @@ Copyright Glare Technologies Limited 2024 -
 #if GUI_CLIENT
 #include "../gui_client/GUIClient.h"
 #include "../gui_client/LuaScriptUI.h"
+#include "../gui_client/LuaScriptParticles.h"
 #endif
 #include <utils/Exception.h>
 #include <utils/ConPrint.h>
@@ -100,11 +101,13 @@ SubstrataLuaScript::SubstrataLuaScript(const Reference<SubstrataLuaVM>& substrat
 #if SERVER
 	play_sound_rate_limiter(/*period (s)=*/1.0, /*max num in period=*/10),
 #endif
+	emit_particles_rate_limiter(/*period (s)=*/1.0, /*max num in period=*/10),
 	warning_rate_limiter(/*period (s)=*/60.0, /*max num in period=*/20)
 {
 #if SERVER
 	play_sound_rate_limiter.setAsNotIndependentlyHeapAllocated();
 #endif
+	emit_particles_rate_limiter.setAsNotIndependentlyHeapAllocated();
 	warning_rate_limiter   .setAsNotIndependentlyHeapAllocated();
 
 
@@ -150,6 +153,13 @@ SubstrataLuaScript::~SubstrataLuaScript()
 	for(int i=0; i<MAX_NUM_TIMERS; ++i)
 		if(timers[i].id != -1)
 			destroyTimer(i, timers[i].id);
+
+#if SERVER
+	// Free any onDestroyed callbacks for objects that haven't been removed yet.  Those objects are removed without calling a callback.
+	for(auto it = on_destroyed_callbacks.begin(); it != on_destroyed_callbacks.end(); ++it)
+		freeRefToFunction(it->second);
+	on_destroyed_callbacks.clear();
+#endif
 
 	removeScriptUIWidgets();
 }
@@ -724,6 +734,55 @@ void SubstrataLuaScript::doOnTimerEvent(LuaVM::LuaValueRef onTimerEvent_ref, Wor
 
 	addExecutionTimeToVMAndResetCounter();
 }
+
+
+#if SERVER
+void SubstrataLuaScript::doOnEphemeralObjectDestroyed(UID ob_uid, WorldStateLock& world_state_lock) noexcept
+{
+	auto res = on_destroyed_callbacks.find(ob_uid);
+	if(res == on_destroyed_callbacks.end())
+		return;
+
+	// Take the callback out of the map before calling it, so it's freed even if the call throws, and so the map isn't modified during the call
+	// by e.g. createObject() invalidating an iterator.
+	const LuaVM::LuaValueRef func_ref = res->second;
+	on_destroyed_callbacks.erase(res);
+
+	if(!hit_error)
+	{
+		try
+		{
+			SetCurWorldStateLockClass setter(this, world_state_lock);
+			this->calling_avatar_uid = UID::invalidUID();
+
+			assert(num_interrupts == 0);
+
+			lua_getref(thread_state, func_ref.ref); // Pushes function onto the stack.
+
+			pushWorldObjectTableOntoStack(thread_state, ob_uid); // Pushes the destroyed object's table.
+
+			// Call function
+			lua_call(thread_state, /*nargs=*/1, /*nresults=*/0); // Pops function and arg.
+		}
+		catch(std::exception& e)
+		{
+			if(script_output_handler)
+				script_output_handler->errorOccurredFromLuaScript(this, improveErrorMessage(e.what()));
+			hit_error = true;
+		}
+		catch(glare::Exception& e)
+		{
+			if(script_output_handler)
+				script_output_handler->errorOccurredFromLuaScript(this, improveErrorMessage(e.what()));
+			hit_error = true;
+		}
+
+		addExecutionTimeToVMAndResetCounter();
+	}
+
+	freeRefToFunction(func_ref);
+}
+#endif
 
 
 void SubstrataLuaScript::doOnUIEvent(LuaVM::LuaValueRef func_ref, UID avatar_uid, WorldStateLock& world_state_lock) noexcept

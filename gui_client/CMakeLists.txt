@@ -82,6 +82,7 @@ if(NOT USE_SDL)
 	addMocFileRule(gui_client LoginDialog)
 	addMocFileRule(gui_client SignUpDialog)
 	addMocFileRule(gui_client MaterialEditor)
+	addMocFileRule(gui_client ParticleParamsEditor)
 	addMocFileRule(gui_client UserDetailsWidget)
 	addMocFileRule(gui_client URLWidget)
 	addMocFileRule(gui_client ResetPasswordDialog)
@@ -119,6 +120,7 @@ if(NOT USE_SDL)
 	addUIFileRule(gui_client LoginDialog)
 	addUIFileRule(gui_client SignUpDialog)
 	addUIFileRule(gui_client MaterialEditor)
+	addUIFileRule(gui_client ParticleParamsEditor)
 	addUIFileRule(gui_client UserDetailsWidget)
 	addUIFileRule(gui_client URLWidget)
 	addUIFileRule(gui_client ResetPasswordDialog)
@@ -305,6 +307,8 @@ ${CMAKE_SOURCE_DIR}/gui_client/GearInventoryUI.cpp
 ${CMAKE_SOURCE_DIR}/gui_client/GearInventoryUI.h
 ${CMAKE_SOURCE_DIR}/gui_client/LuaScriptUI.cpp
 ${CMAKE_SOURCE_DIR}/gui_client/LuaScriptUI.h
+${CMAKE_SOURCE_DIR}/gui_client/LuaScriptParticles.cpp
+${CMAKE_SOURCE_DIR}/gui_client/LuaScriptParticles.h
 ${CMAKE_SOURCE_DIR}/gui_client/ScriptUIContextMenu.cpp
 ${CMAKE_SOURCE_DIR}/gui_client/ScriptUIContextMenu.h
 ${CMAKE_SOURCE_DIR}/gui_client/HiddenScriptUI.cpp
@@ -405,6 +409,9 @@ else()
 		${CMAKE_SOURCE_DIR}/gui_client/MaterialEditor.cpp
 		${CMAKE_SOURCE_DIR}/gui_client/MaterialEditor.h
 		${CMAKE_SOURCE_DIR}/gui_client/MaterialEditor.ui
+		${CMAKE_SOURCE_DIR}/gui_client/ParticleParamsEditor.cpp
+		${CMAKE_SOURCE_DIR}/gui_client/ParticleParamsEditor.h
+		${CMAKE_SOURCE_DIR}/gui_client/ParticleParamsEditor.ui
 		${CMAKE_SOURCE_DIR}/gui_client/ObjectEditor.cpp
 		${CMAKE_SOURCE_DIR}/gui_client/ObjectEditor.h
 		${CMAKE_SOURCE_DIR}/gui_client/ObjectEditor.ui
@@ -457,6 +464,7 @@ if(NOT USE_SDL)
 	${CMAKE_SOURCE_DIR}/gui_client/moc_ObjectEditor.cpp
 	${CMAKE_SOURCE_DIR}/gui_client/moc_EnvironmentOptionsWidget.cpp
 	${CMAKE_SOURCE_DIR}/gui_client/moc_MaterialEditor.cpp
+	${CMAKE_SOURCE_DIR}/gui_client/moc_ParticleParamsEditor.cpp
 	${CMAKE_SOURCE_DIR}/gui_client/moc_ParcelEditor.cpp
 	${CMAKE_SOURCE_DIR}/gui_client/moc_LoginDialog.cpp
 	${CMAKE_SOURCE_DIR}/gui_client/moc_SignUpDialog.cpp
@@ -487,6 +495,7 @@ if(NOT USE_SDL)
 	${CMAKE_SOURCE_DIR}/gui_client/ui_EnvironmentOptionsWidget.h
 	${CMAKE_SOURCE_DIR}/gui_client/ui_ParcelEditor.h
 	${CMAKE_SOURCE_DIR}/gui_client/ui_MaterialEditor.h
+	${CMAKE_SOURCE_DIR}/gui_client/ui_ParticleParamsEditor.h
 	${CMAKE_SOURCE_DIR}/gui_client/ui_LoginDialog.h
 	${CMAKE_SOURCE_DIR}/gui_client/ui_SignUpDialog.h
 	${CMAKE_SOURCE_DIR}/gui_client/ui_MainWindow.h
@@ -575,6 +584,11 @@ SET(shared_files
 ../shared/SubstrataLuaVM.h
 ../shared/LuaScriptUIFunctions.cpp
 ../shared/LuaScriptUIFunctions.h
+../shared/LuaParticleFunctions.cpp
+../shared/LuaParticleFunctions.h
+../shared/LuaStringAtoms.h
+../shared/ParticleParams.cpp
+../shared/ParticleParams.h
 ../shared/ScriptTimerQueue.cpp
 ../shared/ScriptTimerQueue.h
 ../shared/ObjectEventHandlers.cpp

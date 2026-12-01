@@ -259,6 +259,7 @@ Returns the object that has the given UID.  Throws exception if no such object e
 <div class="code-arg"><span class="code-arg-code">target_url : string</span><span class="code-arg-descrip">The target URL of the object.  Defaults to an empty string.</span></div>
 <div class="code-arg"><span class="code-arg-code">script : string</span><span class="code-arg-descrip">A script for the object.  Defaults to an empty string.</span></div>
 <div class="code-arg"><span class="code-arg-code">materials : table</span><span class="code-arg-descrip">An array of materials.  Each element can be a Material, for example from another object's materials attribute, which is copied.  Or it can be a table with any of the Material attribute fields: colour, colour_texture_url, emission_rgb, emission_texture_url, normal_map_url, roughness_val, roughness_texture_url, metallic_fraction_val, opacity_val, tex_matrix, emission_lum_flux_or_lum, hologram and double_sided.</span></div>
+<div class="code-arg"><span class="code-arg-code">onDestroyed : function</span><span class="code-arg-descrip">A function to call when the object is removed, with the signature onDestroyed(ob : Object).  See below.</span></div>
 
 <div class="code-func-description">
 <p>
@@ -282,6 +283,11 @@ If the object can't be created right now, createObject returns nil and prints a 
 <p>
 Invalid parameters, such as a missing model_url, a model that can't be loaded, or a non-finite position, raise an error.
 </p>
+<p>
+If onDestroyed is given, it is called on the server when the object is removed: when its lifetime runs out, when it is destroyed with destroyObject, or when a user deletes it.
+It is called just before the object is removed, so the object passed to it can still be read, for example its pos, but it shouldn't be kept after the call.
+It isn't called if the script that created the object has been stopped or changed in the meantime, or when the server shuts down.
+</p>
 
 <p>For example, to create a rubby ducky when an object is used ('E' key):</p>
 <pre class="code-block">
@@ -299,6 +305,37 @@ function onUserUsedObject(av : Avatar, ob : Object)
 			}
 		}
 	})
+end
+</pre>
+</div>
+
+
+
+<div class="code-func-definition" id="destroyObject">destroyObject(ob : Object)</div>
+
+<div class="code-arg"><span class="code-arg-code">ob : Object</span><span class="code-arg-descrip">An object returned by createObject.</span></div>
+
+<div class="code-func-description">
+<p>
+Removes an object created with createObject, before its lifetime is up.  The object is removed at the end of the current server update, so it can still be used until then.
+</p>
+<p>
+Only objects created with createObject by scripts of the same owner can be destroyed: destroying any other object raises an error.
+Destroying an object that has already been removed, for example because its lifetime ran out, does nothing.
+Like createObject, destroyObject only does anything when called on the server.
+</p>
+
+<p>For example, to replace the previous duck with a new one each time the object is used:</p>
+<pre class="code-block">
+--lua
+
+local duck = nil
+
+function onUserUsedObject(av : Avatar, ob : Object)
+	if duck then
+		destroyObject(duck)
+	end
+	duck = createObject({ model_url = "Duck_gltf_18271531402437131166.bmesh", pos = ob.pos + Vec3d(0,0,2), lifetime = 60 })
 end
 </pre>
 </div>
@@ -328,7 +365,7 @@ Does nothing when called on the server.
 
 
 
-<div class="code-func-definition">createTimer(onTimerEvent : function, interval_time_s : number, repeating : bool) : number</div>
+<div class="code-func-definition">createTimer(onTimerEvent : function, interval_time_s : number, repeating : bool) : number?</div>
 
 <div class="code-arg"><span class="code-arg-code">onTimerEvent : function</span><span class="code-arg-descrip">The timer event handler to be called when the timer fires.</span></div>
 <div class="code-arg"><span class="code-arg-code">interval_time_s : number</span><span class="code-arg-descrip">The time interval, in seconds, until the timer fires.</span></div>
@@ -342,22 +379,22 @@ Creates a timer, when the timer interval is complete, onTimerEvent is called.   
 onTimerEvent(object : Object)
 </p>
 <p>
-Throws an exception if more than 4 timer events are created without being destroyed.
+Returns a timer handle that can be passed to destroyTimer.
 </p>
 <p>
-Returns a timer handle that can be passed to destroyTimer.
+A script can have at most 4 timers at once.  If it already has 4 timers that haven't completed or been destroyed, createTimer prints a warning to the script output and returns nil, instead of raising an error.
 </p>
 </div>
 
 
 
-<div class="code-func-definition">destroyTimer(timer_handle : number) : number</div>
+<div class="code-func-definition">destroyTimer(timer_handle : number?)</div>
 
-<div class="code-arg"><span class="code-arg-code">timer_handle : number)</span><span class="code-arg-descrip">A timer handle that was previously returned from createTimer.</span></div>
+<div class="code-arg"><span class="code-arg-code">timer_handle : number?</span><span class="code-arg-descrip">A timer handle that was previously returned from createTimer.</span></div>
 
 <div class="code-func-description">
 <p>
-Destroys a timer.  Has no effect if the timer has already completed (for non-repeating timers), or has already been destroyed.
+Destroys a timer.  Has no effect if the timer has already completed (for non-repeating timers), or has already been destroyed, or if timer_handle is nil.
 </p>
 </div>
 
@@ -749,7 +786,7 @@ moveTo executes on the server, which broadcasts the move to all connected client
 An object can have an active moveTo (position) and rotateTo (rotation) at the same time.  Calling moveTo again while a move is in progress replaces the current move.
 </p>
 <p>
-The onCompleted callback uses a timer slot, and so is subject to the same limit as createTimer (an exception is thrown if more than 4 timers/callbacks are active at once).
+The onCompleted callback uses a timer slot, and so is subject to the same limit as createTimer: if 4 timers/callbacks are already active, the move still happens, but the callback won't be called, and a warning is printed to the script output.
 </p>
 <p>For example, to move an object 2 metres upwards over 3 seconds:</p>
 <pre class="code-block">

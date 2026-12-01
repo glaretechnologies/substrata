@@ -13,6 +13,7 @@ Copyright Glare Technologies Limited 2024 -
 #include "../shared/ProtocolStructs.h"
 #include "../shared/Parcel.h"
 #include "../shared/WorldDetails.h"
+#include "../shared/LuaParticleFunctions.h"
 #include <networking/MySocket.h>
 #include <networking/TLSSocket.h>
 #include <networking/Networking.h>
@@ -709,6 +710,29 @@ void ClientThread::readAndHandleMessage(const uint32 peer_protocol_version)
 			m->URL                = URLString(msg_buffer.readStringLengthFirst(WorldObject::MAX_URL_SIZE));
 			m->calling_avatar_uid = readUIDFromStream(msg_buffer);
 			out_msg_queue->enqueue(m); // Inform MainWindow
+			break;
+		}
+		case Protocol::ScriptEmitParticleBurst:
+		{
+			Reference<ScriptEmitParticleBurstMessage> m = new ScriptEmitParticleBurstMessage();
+			m->pos             = readVec3FromStream<double>(msg_buffer);
+			m->offset          = readVec3FromStream<float>(msg_buffer);
+			m->attached_ob_uid = readUIDFromStream(msg_buffer);
+			m->params.readFromStream(msg_buffer); // Clamps the params to their ranges.  Throws glare::Exception if they aren't finite.
+			m->calling_avatar_uid = readUIDFromStream(msg_buffer);
+
+			// Check the values as for an emitParticles() call.
+			bool valid = true;
+			for(int i=0; i<3; ++i)
+			{
+				valid = valid && isFinite(m->pos[i]) && (std::fabs(m->pos[i]) <= LuaParticleFunctions::MAX_POS);
+				valid = valid && isFinite(m->offset[i]);
+				m->offset[i] = myClamp(m->offset[i], -LuaParticleFunctions::MAX_OFFSET, LuaParticleFunctions::MAX_OFFSET);
+			}
+			m->params.num_particles = myMin(m->params.num_particles, LuaParticleFunctions::MAX_NUM_PARTICLES_PER_BURST);
+
+			if(valid)
+				out_msg_queue->enqueue(m); // Inform MainWindow
 			break;
 		}
 		case Protocol::ServerScriptOutput:
