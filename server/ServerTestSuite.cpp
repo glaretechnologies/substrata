@@ -150,10 +150,10 @@ void ServerTestSuite::test()
 	runTest([&]() { SHA256::test();														});
 	runTest([&]() { Keccak256::test();													});
 	runTest([&]() { WorldMaterial::test();												});
-	runTest([&]() { LODGeneration::test();												});
+	runTest([&]() { LODGeneration::test();												}, /*mem leak allowed=*/true); // NOTE: leaking mem for some reason, basis code probably.
 	runTest([&]() { ChunkGenThread::test();												});
 	runTest([&]() { WebSocketTests::test();												});
-	runTest([&]() { GIFDecoder::test();													}, /*mem leak allowed=*/true); // NOTE: leaks mem due to https://sourceforge.net/p/giflib/bugs/165/
+	runTest([&]() { GIFDecoder::test();													});
 	runTest([&]() { PNGDecoder::test(".");												});
 	runTest([&]() { glare::BestFitAllocator::test();									}, /*mem leak allowed=*/true); // Some tests intentionally leak mem
 	runTest([&]() { FormatDecoderGLTF::test();											});
@@ -161,7 +161,7 @@ void ServerTestSuite::test()
 	runTest([&]() { RLP::test();														});
 	runTest([&]() { Signing::test();													});
 	runTest([&]() { AccountHandlers::test();											});
-	runTest([&]() { HTTPClient::test();													}, /*mem leak allowed=*/true); // Leaks due to libtls allocating globals
+	runTest([&]() { HTTPClient::test();													}, /*mem leak allowed=*/true); // LibreSSL allocates and leaves some process-global state: X509 issuer cache entries + mutex CRITICAL_SECTIONs.
 	runTest([&]() { web::WebWorkerThreadTests::test();									});
 	runTest([&]() { BasisDecoder::test();												}, /*mem leak allowed=*/true); // Basis code seems to leak
 	

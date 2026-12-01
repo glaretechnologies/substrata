@@ -260,7 +260,7 @@ void TestSuite::test()
 	runTest([&]() { FormatDecoderVox::test(); });
 	runTest([&]() { GIFDecoder::test(); });
 	runTest([&]() { TLSSocketTests::test(); }, /*max_leaked_bytes_allowed=*/1400);
-	runTest([&]() { HTTPClient::test(); }, /*max_leaked_bytes_allowed=*/1600); // // LibreSSL allocates and leaves some process-global state: X509 issuer cache entries + mutex CRITICAL_SECTIONs.
+	runTest([&]() { HTTPClient::test(); }, /*max_leaked_bytes_allowed=*/1600); // LibreSSL allocates and leaves some process-global state: X509 issuer cache entries + mutex CRITICAL_SECTIONs.
 	runTest([&]() { SMTPClient::test(); });
 
 #endif // end if !defined(EMSCRIPTEN)
