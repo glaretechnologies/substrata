@@ -668,8 +668,8 @@ void ServerLuaScriptTests::test()
 
 			// ParticleParams tables can't be serialised, also when nested in another table.
 			const size_t initial_num_storage_items = server.world_state->object_storage_items.size();
-			testThrowsExcepContainingString([&]() { run("objectstorage.setItem('p', this_object.particle_params)"); }, "metatable uid was not a number");
-			testThrowsExcepContainingString([&]() { run("objectstorage.setItem('p', { a = { this_object.particle_params } })"); }, "metatable uid was not a number");
+			testThrowsExcepContainingString([&]() { run("objectstorage.setItem('p', this_object.particle_params)"); }, "Can't serialise a table with this metatable");
+			testThrowsExcepContainingString([&]() { run("objectstorage.setItem('p', { a = { this_object.particle_params } })"); }, "Can't serialise a table with this metatable");
 			testAssert(server.world_state->object_storage_items.size() == initial_num_storage_items);
 
 			// Clean up from test
