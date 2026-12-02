@@ -46,8 +46,7 @@ static SubstrataLuaScript* getSubstrataLuaScript(lua_State* state)
 //------------------------------------- Parameter reading -------------------------------------
 // Values are read without range checks, then clampParams() clamps them all.
 
-// Clamps the params to their ranges with ParticleParams::clampToRanges(), adding the Lua call stack to any error.
-static void clampParams(ParticleParams& params, const char* func_name, lua_State* state)
+void LuaParticleFunctions::clampParams(ParticleParams& params, const char* func_name, lua_State* state)
 {
 	try
 	{
@@ -72,10 +71,7 @@ static float readFloatParam(lua_State* state, int value_index, const char* func_
 }
 
 
-// Reads the value at value_index on the stack into the parameter with string atom key_atom (see LuaStringAtoms.h).  key is the parameter name, for error messages.
-// Returns false if there is no parameter with that atom.
-// Doesn't clamp the value: callers call clampParams() afterwards.  Throws glare::Exception if the value is of the wrong type or not finite.
-static bool readNamedParam(lua_State* state, int value_index, const char* func_name, const char* key, int key_atom, ParticleParams& p)
+bool LuaParticleFunctions::readNamedParam(lua_State* state, int value_index, const char* func_name, const char* key, int key_atom, ParticleParams& p)
 {
 	switch(key_atom)
 	{
@@ -103,6 +99,34 @@ static bool readNamedParam(lua_State* state, int value_index, const char* func_n
 	case Atom_end_emission_colour:   p.end_emission_colour   = LuaUtils::getVec3f(state, value_index);             return true;
 	case Atom_start_luminance:       p.start_luminance       = readFloatParam(state, value_index, func_name, key); return true;
 	case Atom_end_luminance:         p.end_luminance         = readFloatParam(state, value_index, func_name, key); return true;
+	default:
+		return false;
+	}
+}
+
+
+bool LuaParticleFunctions::pushNamedParam(lua_State* state, int key_atom, const ParticleParams& p)
+{
+	switch(key_atom)
+	{
+	case Atom_num_particles:         lua_pushnumber(state, p.num_particles);                 return true; // Push number
+	case Atom_emit_radius:           lua_pushnumber(state, p.emit_radius);                   return true; // Push number
+	case Atom_velocity:              LuaUtils::pushVec3f(state, p.velocity);                 return true; // Push Vec3f
+	case Atom_velocity_spread:       lua_pushnumber(state, p.velocity_spread);               return true; // Push number
+	case Atom_buoyancy:              lua_pushnumber(state, p.buoyancy);                      return true; // Push number
+	case Atom_drag:                  lua_pushnumber(state, p.drag);                          return true; // Push number
+	case Atom_min_life:              lua_pushnumber(state, p.min_life);                      return true; // Push number
+	case Atom_max_life:              lua_pushnumber(state, p.max_life);                      return true; // Push number
+	case Atom_start_radius:          lua_pushnumber(state, p.start_radius);                  return true; // Push number
+	case Atom_end_radius:            lua_pushnumber(state, p.end_radius);                    return true; // Push number
+	case Atom_start_albedo:          LuaUtils::pushVec3f(state, p.start_albedo);             return true; // Push Vec3f
+	case Atom_end_albedo:            LuaUtils::pushVec3f(state, p.end_albedo);               return true; // Push Vec3f
+	case Atom_start_alpha:           lua_pushnumber(state, p.start_alpha);                   return true; // Push number
+	case Atom_end_alpha:             lua_pushnumber(state, p.end_alpha);                     return true; // Push number
+	case Atom_start_emission_colour: LuaUtils::pushVec3f(state, p.start_emission_colour);    return true; // Push Vec3f
+	case Atom_end_emission_colour:   LuaUtils::pushVec3f(state, p.end_emission_colour);      return true; // Push Vec3f
+	case Atom_start_luminance:       lua_pushnumber(state, p.start_luminance);               return true; // Push number
+	case Atom_end_luminance:         lua_pushnumber(state, p.end_luminance);                 return true; // Push number
 	default:
 		return false;
 	}
@@ -168,7 +192,7 @@ static void readParamsTable(lua_State* state, int table_index, const char* func_
 			}
 			else if(key_atom == Atom_offset)
 				placement_out.offset = readOffsetValue(state, value_index, func_name);
-			else if(!readNamedParam(state, value_index, func_name, key, key_atom, params_out))
+			else if(!LuaParticleFunctions::readNamedParam(state, value_index, func_name, key, key_atom, params_out))
 				sub_lua_script->printRateLimitedWarning(std::string(func_name) + ": unknown parameter '" + std::string(key).substr(0, 100) + "' was ignored");
 		}
 		else
@@ -177,7 +201,7 @@ static void readParamsTable(lua_State* state, int table_index, const char* func_
 		lua_pop(state, 1); // Pop value, keep key for the next lua_next call
 	}
 
-	clampParams(params_out, func_name, state);
+	LuaParticleFunctions::clampParams(params_out, func_name, state);
 
 	if(pos_given && placement_out.attached_ob_uid.valid())
 		throw glare::Exception(std::string(func_name) + ": give either 'pos' or 'object', not both" + errorContextString(state));

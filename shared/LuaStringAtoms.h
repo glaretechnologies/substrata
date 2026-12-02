@@ -49,6 +49,7 @@ enum StringAtomEnum
 	Atom_getAnimationIndex,
 	Atom_moveTo,
 	Atom_rotateTo,
+	Atom_particle_params,
 
 	// Object, Avatar
 	Atom_linear_velocity,

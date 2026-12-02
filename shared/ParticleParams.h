@@ -31,6 +31,9 @@ struct ParticleParams
 {
 	ParticleParams();
 
+	bool operator == (const ParticleParams& other) const;
+	bool operator != (const ParticleParams& other) const { return !(*this == other); }
+
 	// Max num_particles per emitter or burst.  clampToRanges() clamps to it.
 	static constexpr int MAX_NUM_PARTICLES = 10000;
 

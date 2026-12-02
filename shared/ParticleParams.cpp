@@ -41,6 +41,30 @@ ParticleParams::ParticleParams()
 {}
 
 
+bool ParticleParams::operator == (const ParticleParams& other) const
+{
+	return
+		num_particles         == other.num_particles &&
+		emit_radius           == other.emit_radius &&
+		velocity              == other.velocity &&
+		velocity_spread       == other.velocity_spread &&
+		buoyancy              == other.buoyancy &&
+		drag                  == other.drag &&
+		min_life              == other.min_life &&
+		max_life              == other.max_life &&
+		start_radius          == other.start_radius &&
+		end_radius            == other.end_radius &&
+		start_albedo          == other.start_albedo &&
+		end_albedo            == other.end_albedo &&
+		start_alpha           == other.start_alpha &&
+		end_alpha             == other.end_alpha &&
+		start_emission_colour == other.start_emission_colour &&
+		end_emission_colour   == other.end_emission_colour &&
+		start_luminance       == other.start_luminance &&
+		end_luminance         == other.end_luminance;
+}
+
+
 static float clampValue(float x, float min_val, float max_val, const char* name, string_view error_prefix)
 {
 	if(!isFinite(x))

@@ -12,6 +12,7 @@ Copyright Glare Technologies Limited 2024 -
 #include "../shared/RateLimiter.h"
 #include "LuaScriptUIFunctions.h"
 #include "LuaParticleFunctions.h"
+#include "ParticleParams.h"
 #include "LuaStringAtoms.h"
 #include "WorldObject.h"
 #include "MessageUtils.h"
@@ -85,6 +86,7 @@ static StringAtom string_atoms[] =
 	StringAtom({"getAnimationIndex",		Atom_getAnimationIndex,			}),
 	StringAtom({"moveTo",					Atom_moveTo,					}),
 	StringAtom({"rotateTo",					Atom_rotateTo,					}),
+	StringAtom({"particle_params",			Atom_particle_params,			}),
 
 	// WorldMaterial
 	StringAtom({"colour",					Atom_colour,					}),
@@ -1302,6 +1304,19 @@ static void pushWorldMaterialTable(lua_State* state, SubstrataLuaScript* sub_lua
 }
 
 
+// Pushes a ParticleParams table, for the particle params of the particle emitter object with UID ob_uid, onto the stack.
+// Reads and writes of its fields go to the object, see particleParamsClassIndexMetaMethod() and particleParamsClassNewIndexMetaMethod().
+static void pushParticleParamsTable(lua_State* state, SubstrataLuaScript* sub_lua_script, UID ob_uid)
+{
+	lua_createtable(state, /*num array elems=*/0, /*num non-array elems=*/1); // Pushes new ParticleParams table
+
+	LuaUtils::setLightUserDataAsTableField(state, "uid", (void*)ob_uid.value()); // Sets table.uid, stack unchanged
+
+	lua_getref(state, sub_lua_script->substrata_lua_vm->particleParamsClassMetaTable_ref.ref); // Pushes particleParamsClassMetaTable
+	lua_setmetatable(state, -2); // Pops particleParamsClassMetaTable, sets it as the metatable of the ParticleParams table.  ParticleParams table is left on top of the stack.
+}
+
+
 static int getMaterial(lua_State* state)
 {
 	// arg 1: ob : WorldObject
@@ -1867,6 +1882,13 @@ static int worldObjectClassIndexMetaMethod(lua_State* state)
 		assert(stringEqual(key_str, "rotateTo"));
 		lua_pushcfunction(state, luaRotateTo, "rotateTo");
 		break;
+	case Atom_particle_params:
+		assert(stringEqual(key_str, "particle_params"));
+		if((ob->object_type == WorldObject::ObjectType_ParticleEmitter) && ob->particle_params.nonNull())
+			pushParticleParamsTable(state, sub_lua_script, uid); // Pushes ParticleParams table
+		else
+			lua_pushnil(state);
+		break;
 	case Atom_linear_velocity:
 		assert(stringEqual(key_str, "linear_velocity"));
 		LuaUtils::pushVec3f(state, Vec3f(ob->linear_vel));
@@ -2099,6 +2121,9 @@ static int worldObjectClassNewIndexMetaMethod(lua_State* state)
 		sub_lua_script->server->enqueueMsgForLodGenThread(new CheckGenResourcesForObject(ob->uid));
 		break;
 		}
+	case Atom_particle_params:
+		assert(stringEqual(key_str, "particle_params"));
+		throw glare::Exception("particle_params can't be assigned to, set its fields instead, e.g. ob.particle_params.start_alpha = 0.5" + errorContextString(state));
 	case Atom_linear_velocity:
 		{
 		assert(stringEqual(key_str, "linear_velocity"));
@@ -2331,6 +2356,96 @@ static int worldMaterialClassNewIndexMetaMethod(lua_State* state)
 	{
 		// Mark the object as dirty, sending the updated object will send the updated material as well.
 		ob->from_remote_dirty |= WorldObject::OTHER_DIRTY; // TODO: rename
+
+		ServerAllWorldsState* worlds_state = sub_lua_script->server->world_state.ptr();
+		checkHoldWorldStateMutex(sub_lua_script, worlds_state);
+
+		worlds_state->checkAddWorldObToDBDirtyAndDirtyFromRemoteSets(ob, *sub_lua_script->world_state, *sub_lua_script->cur_world_state_lock);
+	}
+
+	return 0; // Count of returned values
+#endif
+}
+
+
+// Returns the particle params of a particle emitter object.  Throws glare::Exception if the object isn't a particle emitter.
+static const ParticleParams& getObParticleParams(lua_State* state, const WorldObject& ob)
+{
+	if((ob.object_type != WorldObject::ObjectType_ParticleEmitter) || ob.particle_params.isNull())
+		throw glare::Exception("Object is not a particle emitter (ob UID: " + ob.uid.toString() + ")" + errorContextString(state));
+	return ob.particle_params->params;
+}
+
+
+// C++ implementation of __index for ParticleParams class (ob.particle_params).  Used when a ParticleParams table field is read from.
+static int particleParamsClassIndexMetaMethod(lua_State* state)
+{
+	// Arg 1: ParticleParams table
+	// Arg 2: key : string
+
+	assert(lua_gettop(state) == 2); // Should be 2 args.
+	LuaUtils::checkNumArgs(state, 2);
+
+	const UID uid((uint64)LuaUtils::getTableLightUserDataField(state, /*table index=*/1, "uid"));
+
+	SubstrataLuaScript* sub_lua_script = getSubstrataLuaScript(state);
+
+	const WorldObject* ob = getWorldObjectForUID(sub_lua_script, uid);
+
+	int atom = -1;
+	const char* key_str = LuaUtils::getStringAndAtom(state, /*index=*/2, atom);
+
+	if(!LuaParticleFunctions::pushNamedParam(state, atom, getObParticleParams(state, *ob))) // Pushes value
+		throw glare::Exception("Unknown field '" + std::string(key_str) + "'" + errorContextString(state));
+
+	return 1; // Count of returned values
+}
+
+
+// C++ implementation of __newindex for ParticleParams class (ob.particle_params).  Used when a value is assigned to a ParticleParams table field.
+static int particleParamsClassNewIndexMetaMethod(lua_State* state)
+{
+#if GUI_CLIENT
+	return 0; // Count of returned values
+#else
+
+	// Arg 1: ParticleParams table
+	// Arg 2: key : string
+	// Arg 3: value
+
+	assert(lua_gettop(state) == 3); // Should be 3 args.
+	LuaUtils::checkNumArgs(state, 3);
+
+	const UID uid((uint64)LuaUtils::getTableLightUserDataField(state, /*table index=*/1, "uid"));
+
+	SubstrataLuaScript* sub_lua_script = getSubstrataLuaScript(state);
+
+	WorldObject* ob = getWorldObjectForUID(sub_lua_script, uid);
+
+	// Check permissions before we update object
+	if(ob->creator_id != sub_lua_script->world_object->creator_id)
+		throw glare::Exception("Script does not have permissions to modify object (ob UID: " + uid.toString() + ")" + errorContextString(state));
+
+	const ParticleParams& cur_params = getObParticleParams(state, *ob);
+
+	// Set the value on a copy, so the object's params are left unchanged if the value is rejected.
+	ParticleParams new_params = cur_params;
+
+	int atom = -1;
+	const char* key_str = LuaUtils::getStringAndAtom(state, /*index=*/2, atom);
+	if(!LuaParticleFunctions::readNamedParam(state, /*value index=*/3, "particle_params", key_str, atom, new_params))
+		throw glare::Exception("Unknown field '" + std::string(key_str) + "'" + errorContextString(state));
+	LuaParticleFunctions::clampParams(new_params, "particle_params", state);
+
+	if(new_params != cur_params)
+	{
+		// The SharedParticleParams may be shared with other WorldObjects (see WorldObject::copyNetworkStateFrom()), so make a new one.
+		Reference<SharedParticleParams> shared_params = new SharedParticleParams();
+		shared_params->params = new_params;
+		ob->particle_params = shared_params;
+
+		// Mark the object as dirty, sending the updated object will send the updated particle params as well.
+		ob->from_remote_dirty |= WorldObject::OTHER_DIRTY;
 
 		ServerAllWorldsState* worlds_state = sub_lua_script->server->world_state.ptr();
 		checkHoldWorldStateMutex(sub_lua_script, worlds_state);
@@ -2737,6 +2852,20 @@ SubstrataLuaVM::SubstrataLuaVM(const SubstrataLuaVMArgs& args)
 	worldMaterialClassMetaTable_ref = lua_vm->createReferenceToLuaValue(lua_vm->state, /*index=*/-1); // Get reference to WorldMaterialMetaTable.  Does not pop.
 	lua_pop(lua_vm->state, 1); // Pop WorldMaterialMetaTable from stack
 	//--------------------------- End create User Metatable ---------------------------
+
+
+	//--------------------------- Create ParticleParams Metatable ---------------------------
+	// No "uid" field and no entry in metatable_uid_to_ref_map: ParticleParams tables can't be serialised (e.g. into object storage).
+	lua_createtable(lua_vm->state, /*num array elems=*/0, /*num non-array elems=*/2); // Create ParticleParams metatable
+
+	lua_vm->setCFunctionAsTableField(particleParamsClassIndexMetaMethod,    /*debugname=*/"particleParamsClassIndexMetaMethod",    /*key=*/"__index");
+	lua_vm->setCFunctionAsTableField(particleParamsClassNewIndexMetaMethod, /*debugname=*/"particleParamsClassNewIndexMetaMethod", /*key=*/"__newindex");
+
+	lua_setreadonly(lua_vm->state, /*index=*/-1, /*enabled=*/1); // Set metatable as read-only.
+
+	particleParamsClassMetaTable_ref = lua_vm->createReferenceToLuaValue(lua_vm->state, /*index=*/-1); // Get reference to ParticleParams metatable.  Does not pop.
+	lua_pop(lua_vm->state, 1); // Pop ParticleParams metatable from stack
+	//--------------------------- End create ParticleParams Metatable ---------------------------
 	
 
 	//--------------------------- Create User Metatable ---------------------------
@@ -2787,6 +2916,7 @@ SubstrataLuaVM::~SubstrataLuaVM()
 	{
 		lua_vm->destroyReferenceToLuaValue(lua_vm->state, worldObjectClassMetaTable_ref);
 		lua_vm->destroyReferenceToLuaValue(lua_vm->state, worldMaterialClassMetaTable_ref);
+		lua_vm->destroyReferenceToLuaValue(lua_vm->state, particleParamsClassMetaTable_ref);
 		lua_vm->destroyReferenceToLuaValue(lua_vm->state, userClassMetaTable_ref);
 		lua_vm->destroyReferenceToLuaValue(lua_vm->state, avatarClassMetaTable_ref);
 		lua_vm->destroyReferenceToLuaValue(lua_vm->state, scriptUIWidgetMetaTable_ref);

@@ -108,6 +108,7 @@ public:
 	
 	LuaVM::LuaValueRef worldObjectClassMetaTable_ref;
 	LuaVM::LuaValueRef worldMaterialClassMetaTable_ref;
+	LuaVM::LuaValueRef particleParamsClassMetaTable_ref; // For ob.particle_params tables.
 	LuaVM::LuaValueRef userClassMetaTable_ref;
 	LuaVM::LuaValueRef avatarClassMetaTable_ref;
 	LuaVM::LuaValueRef scriptUIWidgetMetaTable_ref; // For handles returned by createUIImage(), createUIButton() etc.

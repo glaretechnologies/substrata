@@ -17,9 +17,11 @@ Copyright Glare Technologies Limited 2024 -
 #include "../shared/WorldObject.h"
 #include "../shared/ObjectEventHandlers.h"
 #include "../shared/WorldStateLock.h"
+#include "../shared/ParticleParams.h"
 #include <lua/LuaScript.h>
 #include <lua/LuaUtils.h>
 #include <utils/Exception.h>
+#include <utils/BitUtils.h>
 #include <utils/ConPrint.h>
 #include <utils/PlatformUtils.h>
 #include <utils/StringUtils.h>
@@ -626,6 +628,54 @@ void ServerLuaScriptTests::test()
 			world_ob->materials.clear(); // Clean up from test
 			world_ob->model_url = prev_model_url;
 			world_ob->content = prev_content;
+		}
+		testEqual(vm.getNumLuaValueReferences(), initial_num_lua_value_refs);
+
+		//-------------------------------- Test ob.particle_params --------------------------------
+		{
+			const WorldObject::ObjectType prev_object_type = world_ob->object_type;
+			const uint32 prev_from_remote_dirty = world_ob->from_remote_dirty;
+			auto run =[&](const std::string& src) { Reference<SubstrataLuaScript> s = new SubstrataLuaScript(&vm, &output_handler, src, world_ob.ptr(), &server, main_world_state.ptr(), lock); s->exec(lock); };
+
+			run("assert(this_object.particle_params == nil)"); // Not a particle emitter
+
+			world_ob->object_type = WorldObject::ObjectType_ParticleEmitter;
+			world_ob->particle_params = new SharedParticleParams();
+			world_ob->from_remote_dirty = 0;
+			const Reference<SharedParticleParams> initial_params = world_ob->particle_params;
+
+			run("local p = this_object.particle_params   assert(p.num_particles == 1000)   p.drag = 0.75   p.start_albedo = Vec3f(1, 0, 0)   assert(p.drag == 0.75)");
+			testAssert(world_ob->particle_params->params.drag == 0.75f);
+			testAssert(world_ob->particle_params->params.start_albedo == Vec3f(1, 0, 0));
+			testAssert(world_ob->particle_params != initial_params); // Makes a new SharedParticleParams rather than changing the shared one.
+			testAssert(initial_params->params == ParticleParams());
+			testAssert(BitUtils::isBitSet(world_ob->from_remote_dirty, WorldObject::OTHER_DIRTY));
+
+			// Assigning an unchanged value doesn't make a new SharedParticleParams.
+			const Reference<SharedParticleParams> changed_params = world_ob->particle_params;
+			run("this_object.particle_params.drag = 0.75");
+			testAssert(world_ob->particle_params == changed_params);
+
+			run("this_object.particle_params.num_particles = 1e9"); // Clamped
+			testAssert(world_ob->particle_params->params.num_particles == ParticleParams::MAX_NUM_PARTICLES);
+
+			testThrowsExcepContainingString([&]() { run("local x = this_object.particle_params.foo"); }, "Unknown field");
+			testThrowsExcepContainingString([&]() { run("this_object.particle_params.foo = 1"); }, "Unknown field");
+			testThrowsExcepContainingString([&]() { run("this_object.particle_params.drag = 'a'"); }, "must be a number");
+			testThrowsExcepContainingString([&]() { run("this_object.particle_params.drag = 0/0"); }, "must be finite");
+			testThrowsExcepContainingString([&]() { run("this_object.particle_params = {}"); }, "can't be assigned to");
+			testAssert(world_ob->particle_params->params.drag == 0.75f); // Rejected values leave the params unchanged.
+
+			// ParticleParams tables can't be serialised, also when nested in another table.
+			const size_t initial_num_storage_items = server.world_state->object_storage_items.size();
+			testThrowsExcepContainingString([&]() { run("objectstorage.setItem('p', this_object.particle_params)"); }, "metatable uid was not a number");
+			testThrowsExcepContainingString([&]() { run("objectstorage.setItem('p', { a = { this_object.particle_params } })"); }, "metatable uid was not a number");
+			testAssert(server.world_state->object_storage_items.size() == initial_num_storage_items);
+
+			// Clean up from test
+			world_ob->object_type = prev_object_type;
+			world_ob->particle_params = nullptr;
+			world_ob->from_remote_dirty = prev_from_remote_dirty;
 		}
 		testEqual(vm.getNumLuaValueReferences(), initial_num_lua_value_refs);
 

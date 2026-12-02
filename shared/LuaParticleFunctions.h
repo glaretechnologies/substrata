@@ -7,6 +7,7 @@ Copyright Glare Technologies Limited 2026 -
 
 
 struct lua_State;
+struct ParticleParams;
 
 
 /*=====================================================================
@@ -19,6 +20,9 @@ Particles only exist on the client (see gui_client/LuaScriptParticles).  The scr
 clients, so that each client shows a burst once, emitParticles() works like playSound(): a client emits the burst
 itself only if its own avatar triggered the event being handled, and the server broadcasts the burst to clients in a
 ScriptEmitParticleBurst message, which clients ignore if their own avatar triggered the event.
+
+Scripts can also read and set the params of particle emitter objects, with the same field names, through ob.particle_params
+(see particleParamsClassIndexMetaMethod() in SubstrataLuaVM.cpp), e.g. this_object.particle_params.start_alpha = 0.5
 
 Example script: a firework that explodes every 3 seconds above the script's object.
 
@@ -46,4 +50,15 @@ namespace LuaParticleFunctions
 
 	// Sets emitParticles() as a global.  Only valid for per-object script VMs, as the function calls getSubstrataLuaScript().
 	void registerGlobalFunctions(lua_State* state);
+
+	// Pushes the value of the parameter with string atom key_atom (see LuaStringAtoms.h).  Returns false, pushing nothing, if there is no parameter with that atom.
+	bool pushNamedParam(lua_State* state, int key_atom, const ParticleParams& p);
+
+	// Reads the value at value_index on the stack into the parameter with string atom key_atom.  key is the parameter name, for error messages.
+	// Returns false if there is no parameter with that atom.
+	// Doesn't clamp the value: callers call clampParams() afterwards.  Throws glare::Exception if the value is of the wrong type or not finite.
+	bool readNamedParam(lua_State* state, int value_index, const char* func_name, const char* key, int key_atom, ParticleParams& p);
+
+	// Clamps the params to their ranges with ParticleParams::clampToRanges(), adding the Lua call stack to any error.
+	void clampParams(ParticleParams& params, const char* func_name, lua_State* state);
 }
