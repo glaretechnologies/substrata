@@ -15,8 +15,8 @@ class QPushButton;
 /*=====================================================================
 ParticleParamsEditor
 --------------------
-Controls for editing a ParticleParams, for particle emitter objects.
-Shown in the object editor, see ObjectEditor.
+Controls for editing a ParticleParams.
+Shown in the object editor for particle emitter objects (see ObjectEditor), and in WorldSettingsWidget for precipitation.
 =====================================================================*/
 class ParticleParamsEditor : public QWidget, public Ui::ParticleParamsEditor
 {
@@ -27,6 +27,8 @@ public:
 
 	void setFromParams(const ParticleParams& params);
 	void toParams(ParticleParams& params_out);
+
+	void setMaxNumParticles(int max_num_particles); // Sets the maximum of the num particles spin box.  ParticleParams::MAX_NUM_PARTICLES by default.
 
 	void setControlsEditable(bool editable);
 

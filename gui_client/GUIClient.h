@@ -103,6 +103,7 @@ class AnimatedTextureManager;
 class MiniMap;
 class LuaScriptUI;
 class LuaScriptParticles;
+class ParticleEmitter;
 class ScriptMessageUI;
 class GaussianSplatRenderer;
 class GaussianSplatData;
@@ -288,6 +289,10 @@ public:
 	void tryCloneGearItem(const GearItemRef& item); // Called when the user presses C while hovering a gear thumbnail.  Sends a message to server to try to clone the gear item.
 	void worldSettingsChangedFromUI(const WorldSettings& new_world_settings);
 	void applyWorldSettingsToOpenGLEngine();
+
+	// Adds, updates or removes the precipitation emitter to match the precipitation settings in connected_world_settings.
+	void updatePrecipitationEmitter();
+	void removePrecipitationEmitter(); // Does nothing if there is no precipitation emitter.
 
 	// Terrain mask painting
 	void setTerrainMaskPaintingEnabled(bool enabled);
@@ -830,6 +835,7 @@ public:
 	Reference<MiniMap> minimap;
 	Reference<LuaScriptUI> lua_script_ui; // UI widgets created by Lua scripts.
 	Reference<LuaScriptParticles> lua_script_particles; // Particle emitters created by Lua scripts.
+	Reference<ParticleEmitter> precipitation_emitter; // Rain, snow etc. from the world settings.  Follows the camera.  Null if precipitation is off.
 	Reference<ScriptMessageUI> script_message_ui; // Messages shown by Lua scripts with showMessageToUser().
 
 	bool running_destructor;

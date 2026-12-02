@@ -97,6 +97,12 @@ void ParticleParamsEditor::toParams(ParticleParams& p_out)
 }
 
 
+void ParticleParamsEditor::setMaxNumParticles(int max_num_particles)
+{
+	this->numParticlesSpinBox->setMaximum(max_num_particles);
+}
+
+
 void ParticleParamsEditor::setControlsEditable(bool editable_)
 {
 	this->editable = editable_;

@@ -34,18 +34,18 @@ struct ParticleParams
 	bool operator == (const ParticleParams& other) const;
 	bool operator != (const ParticleParams& other) const { return !(*this == other); }
 
-	// Max num_particles per emitter or burst.  clampToRanges() clamps to it.
+	// Max num_particles per emitter object or burst.  clampToRanges() clamps to it by default.  Precipitation has its own limit, see WorldSettings.
 	static constexpr int MAX_NUM_PARTICLES = 10000;
 
-	// Clamps every value to its allowed range.  Throws glare::Exception, with a message starting with error_prefix, if a value isn't finite,
-	// as there is no sensible value to clamp those to.
-	void clampToRanges(string_view error_prefix);
+	// Clamps every value to its allowed range, with num_particles clamped to [1, max_num_particles].  Throws glare::Exception, with a message
+	// starting with error_prefix, if a value isn't finite, as there is no sensible value to clamp those to.
+	void clampToRanges(string_view error_prefix, int max_num_particles = MAX_NUM_PARTICLES);
 
 	// Written with a version and a length prefix, like WorldMaterial, so fields can be added at the end later: older readers skip over fields they don't know about.
 	void writeToStream(RandomAccessOutStream& stream) const;
 
-	// Clamps the values with clampToRanges().  Throws glare::Exception if a value isn't finite, or the length prefix is invalid.
-	void readFromStream(RandomAccessInStream& stream);
+	// Clamps the values with clampToRanges(), passing max_num_particles.  Throws glare::Exception if a value isn't finite, or the length prefix is invalid.
+	void readFromStream(RandomAccessInStream& stream, int max_num_particles = MAX_NUM_PARTICLES);
 
 	// Returns a <particle_params> element, with a child element per field.
 	std::string serialiseToXML(int tab_depth) const;

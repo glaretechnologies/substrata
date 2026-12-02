@@ -35,6 +35,8 @@ WorldSettingsWidget::WorldSettingsWidget(QWidget* parent)
 	this->defaultTerrainZDoubleSpinBox->setMinimum(-std::numeric_limits<double>::infinity());
 	this->defaultTerrainZDoubleSpinBox->setMaximum( std::numeric_limits<double>::infinity());
 
+	this->precipitationParticleParamsEditor->setMaxNumParticles(WorldSettings::MAX_NUM_PRECIPITATION_PARTICLES);
+
 
 	connect(this->sunThetaSettingRealControl,	SIGNAL(valueChanged(double)),		this, SLOT(settingsChangedSlot()));
 	connect(this->sunPhiSettingRealControl,		SIGNAL(valueChanged(double)),		this, SLOT(settingsChangedSlot()));
@@ -46,6 +48,8 @@ WorldSettingsWidget::WorldSettingsWidget(QWidget* parent)
 	connect(this->spawnXDoubleSpinBox,			SIGNAL(valueChanged(double)),		this, SLOT(settingsChangedSlot()));
 	connect(this->spawnYDoubleSpinBox,			SIGNAL(valueChanged(double)),		this, SLOT(settingsChangedSlot()));
 	connect(this->spawnZDoubleSpinBox,			SIGNAL(valueChanged(double)),		this, SLOT(settingsChangedSlot()));
+	connect(this->precipitationEnabledCheckBox,			SIGNAL(toggled(bool)),		this, SLOT(settingsChangedSlot()));
+	connect(this->precipitationParticleParamsEditor,	SIGNAL(paramsChanged()),	this, SLOT(settingsChangedSlot()));
 
 	connect(this->terrainMaskPaintingCheckBox,				SIGNAL(toggled(bool)),				this, SLOT(terrainMaskPaintSettingsChangedSlot()));
 	connect(this->terrainMaskPaintMapComboBox,				SIGNAL(currentIndexChanged(int)),	this, SLOT(terrainMaskPaintSettingsChangedSlot()));
@@ -124,6 +128,12 @@ void WorldSettingsWidget::setFromWorldSettings(const WorldSettings& world_settin
 	spawnXDoubleSpinBox->setEnabled(BitUtils::isBitSet(world_settings.flags, WorldSettings::USE_SPAWN_POINT_FLAG));
 	spawnYDoubleSpinBox->setEnabled(BitUtils::isBitSet(world_settings.flags, WorldSettings::USE_SPAWN_POINT_FLAG));
 	spawnZDoubleSpinBox->setEnabled(BitUtils::isBitSet(world_settings.flags, WorldSettings::USE_SPAWN_POINT_FLAG));
+
+	SignalBlocker::setChecked(precipitationEnabledCheckBox, BitUtils::isBitSet(world_settings.flags, WorldSettings::PRECIPITATION_ENABLED_FLAG));
+	{
+		QSignalBlocker params_editor_blocker(precipitationParticleParamsEditor);
+		precipitationParticleParamsEditor->setFromParams(world_settings.precipitation_particle_params);
+	}
 }
 
 
@@ -197,6 +207,10 @@ void WorldSettingsWidget::toWorldSettings(WorldSettings& world_settings_out)
 	world_settings_out.spawn_point.x = spawnXDoubleSpinBox->value();
 	world_settings_out.spawn_point.y = spawnYDoubleSpinBox->value();
 	world_settings_out.spawn_point.z = spawnZDoubleSpinBox->value();
+
+	if(precipitationEnabledCheckBox->isChecked())
+		BitUtils::setBit(world_settings_out.flags, WorldSettings::PRECIPITATION_ENABLED_FLAG);
+	precipitationParticleParamsEditor->toParams(world_settings_out.precipitation_particle_params);
 }
 
 
@@ -240,6 +254,9 @@ void WorldSettingsWidget::updateControlsEditable()
 	spawnXDoubleSpinBox->setReadOnly(!editable);
 	spawnYDoubleSpinBox->setReadOnly(!editable);
 	spawnZDoubleSpinBox->setReadOnly(!editable);
+
+	precipitationEnabledCheckBox->setEnabled(editable);
+	precipitationParticleParamsEditor->setControlsEditable(editable);
 
 	applyPushButton->setEnabled(editable);
 

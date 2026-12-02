@@ -82,6 +82,27 @@ WorldSettings::WorldSettings()
 	spawn_point = Vec3d(0.0);
 	flags = 0;
 
+	// Default precipitation: light snow, falling at about 1 m/s (terminal speed = 9.81 * (1 - buoyancy) / drag), fading out at the end of its life.
+	ParticleParams& p = precipitation_particle_params;
+	p.num_particles = 10000;
+	p.emit_radius = 20.f;
+	p.velocity = Vec3f(0, 0, -1.f);
+	p.velocity_spread = 0.3f;
+	p.buoyancy = 0.9f;
+	p.drag = 1.f;
+	p.min_life = 10.f;
+	p.max_life = 20.f;
+	p.start_radius = 0.02f;
+	p.end_radius = 0.02f;
+	p.start_albedo = Vec3f(1.f);
+	p.end_albedo = Vec3f(1.f);
+	p.start_alpha = 0.9f;
+	p.end_alpha = 0.f;
+	p.start_emission_colour = Vec3f(0.f);
+	p.end_emission_colour = Vec3f(0.f);
+	p.start_luminance = 0.f;
+	p.end_luminance = 0.f;
+
 	db_dirty = false;
 }
 
@@ -127,7 +148,7 @@ void WorldSettings::getDependencyURLSet(std::set<DependencyURL>& URLs_out)
 }
 
 
-static const uint32 WORLDSETTINGS_SERIALISATION_VERSION = 8;
+static const uint32 WORLDSETTINGS_SERIALISATION_VERSION = 9;
 
 
 void WorldSettings::writeToStream(OutStream& stream) const
@@ -180,6 +201,8 @@ void WorldSettings::writeToStream(OutStream& stream) const
 	for(int i=0; i<4; ++i) // New in v8
 		buffer.writeStringLengthFirst(terrain_spec.detail_normal_map_URLs[i]);
 
+	precipitation_particle_params.writeToStream(buffer); // New in v9
+
 	// Go back and write size of buffer to buffer size field
 	const uint32 buffer_size = (uint32)buffer.buf.size();
 	std::memcpy(buffer.buf.data() + sizeof(uint32), &buffer_size, sizeof(uint32));
@@ -200,6 +223,8 @@ void WorldSettings::copyNetworkStateFrom(const WorldSettings& other)
 
 	flags = other.flags;
 	spawn_point = other.spawn_point;
+
+	precipitation_particle_params = other.precipitation_particle_params;
 }
 
 
@@ -279,6 +304,9 @@ void readWorldSettingsFromStream(InStream& stream_, WorldSettings& settings)
 		for(int i=0; i<4; ++i)
 			settings.terrain_spec.detail_normal_map_URLs[i] = buffer_stream.readStringLengthFirst(/*max_string_length=*/1024);
 	}
+
+	if(version >= 9)
+		settings.precipitation_particle_params.readFromStream(buffer_stream, WorldSettings::MAX_NUM_PRECIPITATION_PARTICLES); // Clamps the params to their ranges.
 
 	// We effectively skip any remaining data we have not processed by discarding buffer_stream.
 }

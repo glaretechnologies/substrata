@@ -462,7 +462,26 @@
    <widget class="QWidget" name="dockWidgetContents_3">
     <layout class="QVBoxLayout" name="verticalLayout_13">
      <item>
-      <widget class="WorldSettingsWidget" name="worldSettingsWidget" native="true"/>
+      <widget class="QScrollArea" name="worldSettingsScrollArea">
+       <property name="widgetResizable">
+        <bool>true</bool>
+       </property>
+       <widget class="QWidget" name="worldSettingsScrollAreaWidgetContents">
+        <property name="geometry">
+         <rect>
+          <x>0</x>
+          <y>0</y>
+          <width>69</width>
+          <height>233</height>
+         </rect>
+        </property>
+        <layout class="QVBoxLayout" name="worldSettingsScrollAreaVerticalLayout">
+         <item>
+          <widget class="WorldSettingsWidget" name="worldSettingsWidget" native="true"/>
+         </item>
+        </layout>
+       </widget>
+      </widget>
      </item>
     </layout>
    </widget>

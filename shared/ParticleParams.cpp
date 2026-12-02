@@ -83,9 +83,9 @@ static Vec3f clampValue(const Vec3f& v, float min_val, float max_val, const char
 }
 
 
-void ParticleParams::clampToRanges(string_view error_prefix)
+void ParticleParams::clampToRanges(string_view error_prefix, int max_num_particles)
 {
-	num_particles         = myClamp(num_particles, 1, MAX_NUM_PARTICLES);
+	num_particles         = myClamp(num_particles, 1, max_num_particles);
 	emit_radius           = clampValue(emit_radius,           0.f,     100.f,  "emit_radius",           error_prefix);
 	velocity              = clampValue(velocity,              -1000.f, 1000.f, "velocity",              error_prefix);
 	velocity_spread       = clampValue(velocity_spread,       0.f,     1000.f, "velocity_spread",       error_prefix);
@@ -143,7 +143,7 @@ void ParticleParams::writeToStream(RandomAccessOutStream& stream) const
 }
 
 
-void ParticleParams::readFromStream(RandomAccessInStream& stream)
+void ParticleParams::readFromStream(RandomAccessInStream& stream, int max_num_particles)
 {
 	const size_t initial_read_index = stream.getReadIndex();
 
@@ -177,7 +177,7 @@ void ParticleParams::readFromStream(RandomAccessInStream& stream)
 		throw glare::Exception("ParticleParams::readFromStream: buffer_size was too small");
 	stream.advanceReadIndex((size_t)buffer_size - read_B);
 
-	clampToRanges("ParticleParams");
+	clampToRanges("ParticleParams", max_num_particles);
 }
 
 

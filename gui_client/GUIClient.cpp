@@ -1088,6 +1088,8 @@ void GUIClient::shutdown()
 
 	lua_script_particles = nullptr; // Removes any remaining emitters, so must be done while opengl_engine is still alive.
 
+	removePrecipitationEmitter(); // Likewise must be done while opengl_engine is still alive.
+
 	if(gl_ui.nonNull())
 	{
 		gl_ui->destroy();
@@ -6352,6 +6354,14 @@ void GUIClient::timerEvent(const MouseCursorState& mouse_cursor_state)
 
 	if(lua_script_particles)
 		lua_script_particles->think(); // Forget finished bursts.
+
+	// Move the precipitation emitter to the camera.  Particles already born stay where they are, so they fall in world space.
+	if(precipitation_emitter && opengl_engine)
+	{
+		ParticleEmitterSettings emitter_settings = precipitation_emitter->settings;
+		emitter_settings.emitter_pos_ws = cam_controller.getPosition().toVec4fPoint();
+		opengl_engine->getParticleRenderer().updateEmitter(*precipitation_emitter, emitter_settings);
+	}
 
 
 	// Do Lua timer callbacks
@@ -14589,6 +14599,9 @@ void GUIClient::clearAllObjects()
 {
 	deselectObject();
 
+	// The precipitation emitter belongs to the world being left.  It's re-added when the next world's settings are received, if they enable precipitation.
+	removePrecipitationEmitter();
+
 	vehicle_controller_inside = nullptr;
 	vehicle_controllers.clear();
 
@@ -17838,6 +17851,43 @@ void GUIClient::applyWorldSettingsToOpenGLEngine()
 		opengl_engine->getCurrentScene()->fog_settings.layer_0_B = 1.f / sanitiseScaleHeight(this->connected_world_settings.fog_settings.layer_0_scale_height);
 		opengl_engine->getCurrentScene()->fog_settings.layer_1_A = sanitiseA(this->connected_world_settings.fog_settings.layer_1_A);
 		opengl_engine->getCurrentScene()->fog_settings.layer_1_B = 1.f / sanitiseScaleHeight(this->connected_world_settings.fog_settings.layer_1_scale_height);
+	}
+
+	updatePrecipitationEmitter();
+}
+
+
+void GUIClient::updatePrecipitationEmitter()
+{
+	if(!opengl_engine)
+		return;
+
+	if(!BitUtils::isBitSet(connected_world_settings.flags, WorldSettings::PRECIPITATION_ENABLED_FLAG))
+	{
+		removePrecipitationEmitter();
+		return;
+	}
+
+	const ParticleEmitterSettings emitter_settings = LuaScriptParticles::makeEmitterSettings(connected_world_settings.precipitation_particle_params, cam_controller.getPosition(), /*burst=*/false);
+
+	// ParticleRenderer can't change num_particles on an existing emitter, so re-add the emitter if it changed.
+	if(precipitation_emitter && (precipitation_emitter->settings.num_particles != emitter_settings.num_particles))
+		removePrecipitationEmitter();
+
+	if(precipitation_emitter)
+		opengl_engine->getParticleRenderer().updateEmitter(*precipitation_emitter, emitter_settings);
+	else
+		precipitation_emitter = opengl_engine->getParticleRenderer().addEmitter(emitter_settings);
+}
+
+
+void GUIClient::removePrecipitationEmitter()
+{
+	if(precipitation_emitter)
+	{
+		if(opengl_engine)
+			opengl_engine->getParticleRenderer().removeEmitter(precipitation_emitter);
+		precipitation_emitter = nullptr;
 	}
 }
 

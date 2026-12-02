@@ -364,7 +364,7 @@
      </property>
     </widget>
    </item>
-   <item row="40" column="1">
+   <item row="42" column="1">
     <spacer name="verticalSpacer_5">
      <property name="orientation">
       <enum>Qt::Vertical</enum>
@@ -612,9 +612,52 @@
      </layout>
     </widget>
    </item>
+   <item row="40" column="1">
+    <spacer name="precipitationVerticalSpacer">
+     <property name="orientation">
+      <enum>Qt::Vertical</enum>
+     </property>
+     <property name="sizeType">
+      <enum>QSizePolicy::Fixed</enum>
+     </property>
+     <property name="sizeHint" stdset="0">
+      <size>
+       <width>20</width>
+       <height>20</height>
+      </size>
+     </property>
+    </spacer>
+   </item>
+   <item row="41" column="0" colspan="2">
+    <widget class="QGroupBox" name="precipitationGroupBox">
+     <property name="title">
+      <string>Precipitation</string>
+     </property>
+     <layout class="QVBoxLayout" name="precipitationVerticalLayout">
+      <item>
+       <widget class="QCheckBox" name="precipitationEnabledCheckBox">
+        <property name="toolTip">
+         <string>Rain, snow etc. around each visitor, made by a particle emitter that follows their camera.  Velocity is in world space.</string>
+        </property>
+        <property name="text">
+         <string>Enable precipitation</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="ParticleParamsEditor" name="precipitationParticleParamsEditor" native="true"/>
+      </item>
+     </layout>
+    </widget>
+   </item>
   </layout>
  </widget>
  <customwidgets>
+  <customwidget>
+   <class>ParticleParamsEditor</class>
+   <extends>QWidget</extends>
+   <header>ParticleParamsEditor.h</header>
+  </customwidget>
   <customwidget>
    <class>FileSelectWidget</class>
    <extends>QLineEdit</extends>

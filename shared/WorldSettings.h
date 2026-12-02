@@ -8,6 +8,7 @@ Copyright Glare Technologies Limited 2023 -
 
 #include "DependencyURL.h"
 #include "TimeStamp.h"
+#include "ParticleParams.h"
 #include <vec3.h>
 #include <vec2.h>
 #include <OutStream.h>
@@ -98,8 +99,14 @@ public:
 	uint32 flags;
 
 	static const uint32 USE_SPAWN_POINT_FLAG = 1;
+	static const uint32 PRECIPITATION_ENABLED_FLAG = 2;
 
 	Vec3d spawn_point; // Default starting position for visitors.  Used if USE_SPAWN_POINT_FLAG is set in flags.
+
+	// Rain, snow etc.  Used if PRECIPITATION_ENABLED_FLAG is set in flags.  Each client shows it with an emitter that follows its camera.
+	// velocity is in world space.  num_particles can be up to MAX_NUM_PRECIPITATION_PARTICLES.
+	ParticleParams precipitation_particle_params;
+	static const int MAX_NUM_PRECIPITATION_PARTICLES = 200000;
 
 	DatabaseKey database_key;
 	bool db_dirty; // If true, there is a change that has not been saved to the DB.
