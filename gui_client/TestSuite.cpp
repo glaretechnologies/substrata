@@ -55,6 +55,7 @@ Copyright Glare Technologies Limited 2023 -
 #include "../video/WMFVideoReader.h"
 #endif
 #include "../video/MP4FastStart.h"
+#include "../video/MP4BoxParser.h"
 #include "../utils/VectorUnitTests.h"
 #include "../utils/ReferenceTest.h"
 #include "../utils/JSONParser.h"
@@ -169,6 +170,7 @@ void TestSuite::test()
 	runTest([&]() { Parser::doUnitTests(); });
 	runTest([&]() { VoxelsParcelImporter::test(); });
 	runTest([&]() { MP4FastStart::test(); });
+	runTest([&]() { MP4BoxParser::test(); });
 	//FAILS:	runTest([&]() { SnowboardPhysics::test(); });
 	runTest([&]() { LuaBuildScript::test(); });
 	runTest([&]() { WebPDecoder::test(); });

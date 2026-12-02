@@ -14,6 +14,7 @@ Copyright Glare Technologies Limited 2023 -
 #include <QtWidgets/QMessageBox>
 #include <QtWidgets/QErrorMessage>
 #include <QtCore/QSettings>
+#include "../video/MP4BoxParser.h"
 #if defined(_WIN32)
 #include "../video/WMFVideoReader.h"
 #endif
@@ -112,8 +113,9 @@ void AddVideoDialog::getDimensionsForLocalVideoPath(const std::string& local_pat
 			if(frameinfo.isNull())
 				throw glare::Exception("frame was null. (EOS?)");
 
-			this->video_width = (int)frameinfo->width;
-			this->video_height = (int)frameinfo->height;
+			// Use the displayed dimensions, which are swapped from the frame dimensions for e.g. portrait phone videos.
+			this->video_width  = (int)(reader->getCurrentFormat().isRotated90() ? frameinfo->height : frameinfo->width);
+			this->video_height = (int)(reader->getCurrentFormat().isRotated90() ? frameinfo->width : frameinfo->height);
 
 			this->videoInfoLabel->setText(QtUtils::toQString("Video width: " + toString(this->video_width) + " px, height: " + toString(this->video_height) + " px"));
 
@@ -123,7 +125,7 @@ void AddVideoDialog::getDimensionsForLocalVideoPath(const std::string& local_pat
 
 			QMediaPlayer* media_player = new QMediaPlayer(NULL, QMediaPlayer::VideoSurface);
 			media_player->setVideoOutput(video_surface);
-			media_player->setMedia(QUrl(QtUtils::toQString(local_path)));
+			media_player->setMedia(QUrl::fromLocalFile(QtUtils::toQString(local_path)));
 			media_player->play();
 
 			// Wait until we have a valid video frame.
@@ -142,10 +144,31 @@ void AddVideoDialog::getDimensionsForLocalVideoPath(const std::string& local_pat
 
 			media_player->stop();
 
-			if(!video_surface->frame_copy.empty())
+			const std::string player_error = (media_player->error() != QMediaPlayer::NoError) ? QtUtils::toStdString(media_player->errorString()) : std::string();
+
+			if(video_surface->frame_copy.empty())
 			{
-				this->video_width = video_surface->current_format.frameWidth();
-				this->video_height = video_surface->current_format.frameHeight();
+				delete media_player;
+				delete video_surface;
+				throw glare::Exception("Failed to load a frame from the video" + (player_error.empty() ? std::string(".") : (": " + player_error)));
+			}
+			else
+			{
+				// Frames are not rotated, so swap the dimensions for videos with a 90 or 270 degree rotation (e.g. portrait phone videos).
+				// Read the rotation from the file, as Qt only provides it with the GStreamer backend (Linux), not the AVFoundation backend (Mac).
+				int rotation_degrees = 0;
+				try
+				{
+					rotation_degrees = MP4BoxParser::getVideoRotationDegreesForFile(local_path);
+				}
+				catch(glare::Exception& e)
+				{
+					conPrint("Failed to read video rotation: " + e.what());
+				}
+				const bool rotated_90 = rotation_degrees == 90 || rotation_degrees == 270;
+
+				this->video_width  = rotated_90 ? video_surface->current_format.frameHeight() : video_surface->current_format.frameWidth();
+				this->video_height = rotated_90 ? video_surface->current_format.frameWidth()  : video_surface->current_format.frameHeight();
 
 				this->videoInfoLabel->setText(QtUtils::toQString("Video width: " + toString(this->video_width) + " px, height: " + toString(this->video_height) + " px"));
 			}

@@ -489,6 +489,8 @@ ${GLARE_CORE_TRUNK_DIR_ENV}/video/VideoRecorder.cpp
 ${GLARE_CORE_TRUNK_DIR_ENV}/video/VideoRecorder.h
 ${GLARE_CORE_TRUNK_DIR_ENV}/video/MP4FastStart.cpp
 ${GLARE_CORE_TRUNK_DIR_ENV}/video/MP4FastStart.h
+${GLARE_CORE_TRUNK_DIR_ENV}/video/MP4BoxParser.cpp
+${GLARE_CORE_TRUNK_DIR_ENV}/video/MP4BoxParser.h
 )
 
 if(WIN32)
