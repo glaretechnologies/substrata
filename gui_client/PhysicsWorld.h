@@ -7,15 +7,12 @@ Copyright Glare Technologies Limited 2022 -
 
 
 #include "PhysicsObject.h"
-//#include <physics/jscol_boundingsphere.h>
-//#include <physics/HashedGrid2.h>
 #include <maths/Vec4f.h>
 #include <maths/Quat.h>
 #include <maths/vec2.h>
 #include <utils/ThreadSafeRefCounted.h>
 #include <utils/Vector.h>
 #include <utils/Mutex.h>
-#include <utils/HashSet.h>
 #include <utils/Array2D.h>
 #include <set>
 
