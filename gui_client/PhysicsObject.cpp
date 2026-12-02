@@ -25,7 +25,8 @@ js::AABBox PhysicsShape::getAABBOS() const
 
 
 PhysicsObject::PhysicsObject(bool collidable_)
-:	userdata(NULL), userdata_type(0), collidable(collidable_), /*uniform_dist(NULL), total_surface_area(0), */pos(0.f), smooth_translation(0.f), smooth_rotation(Quatf::identity())
+:	newly_activated_obs_index(std::numeric_limits<uint32>::max()),
+	userdata(NULL), userdata_type(0), collidable(collidable_), /*uniform_dist(NULL), total_surface_area(0), */pos(0.f), smooth_translation(0.f), smooth_rotation(Quatf::identity())
 {
 	motion_type = MotionType_static;
 #if USE_JOLT
@@ -44,7 +45,8 @@ PhysicsObject::PhysicsObject(bool collidable_)
 
 
 PhysicsObject::PhysicsObject(bool collidable_, const PhysicsShape& shape_, void* userdata_, int userdata_type_)
-:	shape(shape_), collidable(collidable_), userdata(userdata_), userdata_type(userdata_type_), smooth_translation(0.f), smooth_rotation(Quatf::identity())/*, uniform_dist(NULL), total_surface_area(0)*/
+:	newly_activated_obs_index(std::numeric_limits<uint32>::max()),
+	shape(shape_), collidable(collidable_), userdata(userdata_), userdata_type(userdata_type_), smooth_translation(0.f), smooth_rotation(Quatf::identity())/*, uniform_dist(NULL), total_surface_area(0)*/
 {
 	motion_type = MotionType_static;
 #if USE_JOLT

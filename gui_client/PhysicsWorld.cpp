@@ -475,9 +475,7 @@ private:
 
 
 PhysicsWorld::PhysicsWorld(glare::TaskManager* task_manager_/*PhysicsWorldBodyActivationCallbacks* activation_callbacks_*/, glare::StackAllocator* stack_allocator_)
-:	activated_obs(/*empty_key_=*/NULL),
-	newly_activated_obs(/*empty_key_=*/NULL),
-	water_buoyancy_enabled(false),
+:	water_buoyancy_enabled(false),
 	water_z(0),
 	event_listener(NULL),
 	task_manager(task_manager_),
@@ -1391,11 +1389,21 @@ void PhysicsWorld::removeObject(const Reference<PhysicsObject>& object)
 	}
 
 	{
-		Lock lock(activated_obs_mutex);
-		activated_obs.erase(object.ptr()); // Object should have been removed from there when its Jolt body is removed (and deactivated), but do it again to be safe.
+		Lock lock(newly_activated_obs_mutex);
 
-		newly_activated_obs.erase(object.ptr());
-		//deactivated_obs.erase(object.ptr());
+		const uint32 index = object->newly_activated_obs_index;
+		if(index != std::numeric_limits<uint32>::max())
+		{
+			if((index + 1) != newly_activated_obs.size()) // If this wasn't the back object:
+			{
+				// Replace object with the object at back of newly_activated_obs.
+				PhysicsObject* back_object = newly_activated_obs.back();
+				newly_activated_obs[index] = back_object;
+				back_object->newly_activated_obs_index = index;
+			}
+			object->newly_activated_obs_index = std::numeric_limits<uint32>::max(); // Mark object as not in newly_activated_obs.
+			newly_activated_obs.pop_back();
+		}
 	}
 }
 
@@ -1429,15 +1437,18 @@ void PhysicsWorld::think(double dt)
 	if(water_buoyancy_enabled)
 	{
 		//Timer timer;
-		Lock lock(activated_obs_mutex);
+		const JPH::BodyLockInterfaceNoLock& lock_interface = physics_system->GetBodyLockInterfaceNoLock(); // No locking needed: called on the main thread, after Update(), with no other threads accessing bodies.
 
-		const JPH::BodyLockInterfaceLocking& lock_interface = physics_system->GetBodyLockInterface();
-
-		for(auto it = activated_obs.begin(); it != activated_obs.end(); ++it)
+		const JPH::BodyID* const body_ids = physics_system->GetActiveBodiesUnsafe(JPH::EBodyType::RigidBody);
+		const size_t num_body_ids         = physics_system->GetNumActiveBodies(JPH::EBodyType::RigidBody);
+		for(size_t i=0; i<num_body_ids; ++i)
 		{
-			PhysicsObject* physics_ob = *it;
+			JPH::Body* body = lock_interface.TryGetBody(body_ids[i]);
+			const uint64 user_data = body->GetUserData();
+			if(user_data == 0)
+				continue;
+			PhysicsObject* physics_ob = (PhysicsObject*)user_data;
 
-			JPH::Body* body = lock_interface.TryGetBody(physics_ob->jolt_body_id);
 			if((body->GetMotionType() == JPH::EMotionType::Dynamic)) // Don't want to apply to our kinematic scripted objects.
 			{
 				if(body->GetWorldSpaceBounds().mMin.GetZ() < this->water_z) // If bottom of object is < water_z.  (use as quick test for in water)
@@ -1514,36 +1525,20 @@ void PhysicsWorld::OnBodyActivated(const JPH::BodyID& inBodyID, uint64 inBodyUse
 	{
 		PhysicsObject* physics_ob = (PhysicsObject*)inBodyUserData;
 
+		// Add to newly_activated_obs
+		Lock lock(newly_activated_obs_mutex);
+		if(physics_ob->newly_activated_obs_index == std::numeric_limits<uint32>::max()) // If not already in newly_activated_obs:
 		{
-			Lock lock(activated_obs_mutex);
-			activated_obs.insert(physics_ob);
-
-			//activation_events.push_back(ActivationEvent({/*type=*/ActivationEvent::ActivationEventType_Activated, physics_ob}));
-			newly_activated_obs.insert(physics_ob);
+			physics_ob->newly_activated_obs_index = (uint32)newly_activated_obs.size();
+			newly_activated_obs.push_back(physics_ob);
 		}
 	}
-	//activated_obs.insert(inBodyID);
 }
 
 
 // NOTE: may be called from a Jolt thread!
 void PhysicsWorld::OnBodyDeactivated(const JPH::BodyID& inBodyID, uint64 inBodyUserData)
 {
-	//conPrint("Jolt body deactivated");
-
-	if(inBodyUserData != 0)
-	{
-		PhysicsObject* physics_ob = (PhysicsObject*)inBodyUserData;
-
-		{
-			Lock lock(activated_obs_mutex);
-			activated_obs.erase(physics_ob);
-
-			//activation_events.push_back(ActivationEvent({/*type=*/ActivationEvent::ActivationEventType_Deactivated, physics_ob }));
-			//deactivated_obs.insert(physics_ob);
-		}
-	}
-	//activated_obs.erase(inBodyID);
 }
 
 
@@ -1650,10 +1645,7 @@ std::string PhysicsWorld::getDiagnostics() const
 	s += "num active dynamic bodies: " + toString(body_stats.mNumActiveBodiesDynamic) + "\n";
 	s += "num kinematic bodies: " + toString(body_stats.mNumBodiesKinematic) + "\n";
 	s += "num active kinematic bodies: " + toString(body_stats.mNumActiveBodiesKinematic) + "\n";
-	{
-		Lock lock(activated_obs_mutex);
-		s += "Active bodies: " + toString(this->activated_obs.size()) + "\n";
-	}
+	s += "Active bodies: " + toString(physics_system->GetNumActiveBodies(JPH::EBodyType::RigidBody)) + "\n";
 	s += "Meshes:  " + toString(stats.num_meshes) + "\n";
 	s += "mem usage: " + getNiceByteSize(stats.mem) + "\n";
 	s += "NON_MOVING layer obs:                " + toString(stats.layer_counts[Layers::NON_MOVING]) + "\n";

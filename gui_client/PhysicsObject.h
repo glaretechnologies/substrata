@@ -85,6 +85,8 @@ public:
 public:
 	PhysicsShape shape; // This has a ref to the undecorated shape, actual shape used may be a ScaledShape.
 
+	uint32 newly_activated_obs_index; // Index in PhysicsWorld::newly_activated_obs, or std::numeric_limits<uint32>::max() if not in it.
+
 	bool collidable; // Is this object solid, for the purposes of player physics?
 	bool is_sensor;
 

@@ -7006,130 +7006,129 @@ void GUIClient::timerEvent(const MouseCursorState& mouse_cursor_state)
 	{
 		Lock world_state_lock(this->world_state->mutex);
 
-		JPH::BodyInterface& body_interface = physics_world->physics_system->GetBodyInterface();
-
+		//--------------------------------------- Update transforms in OpenGL of objects the physics engine has moved. ---------------------------------------
+		const JPH::BodyLockInterfaceNoLock& lock_interface = physics_world->physics_system->GetBodyLockInterfaceNoLock(); // No locking needed: called on the main thread, after Update(), with no other threads accessing bodies.
+		const JPH::BodyID* const body_ids  = physics_world->physics_system->GetActiveBodiesUnsafe(JPH::EBodyType::RigidBody);
+		const size_t num_body_ids          = physics_world->physics_system->GetNumActiveBodies(JPH::EBodyType::RigidBody);
+		for(size_t i=0; i<num_body_ids; ++i)
 		{
-			//--------------------------------------- Update transforms in OpenGL of objects the physics engine has moved. ---------------------------------------
-			Lock lock(physics_world->activated_obs_mutex);
-			for(auto it = physics_world->activated_obs.begin(); it != physics_world->activated_obs.end(); ++it)
+			JPH::Body* body = lock_interface.TryGetBody(body_ids[i]);
+			const uint64 user_data = body->GetUserData();
+			if(user_data == 0)
+				continue;
+			PhysicsObject* physics_ob = (PhysicsObject*)user_data;
+
+			//conPrint("Setting active object " + toString(ob->jolt_body_id.GetIndex()) + " state from jolt: " + toString(pos.GetX()) + ", " + toString(pos.GetY()) + ", " + toString(pos.GetZ()));
+			const Vec4f pos = toVec4fPos(body->GetPosition());
+			physics_ob->pos = pos;
+			physics_ob->rot = toQuat(body->GetRotation());
+
+			if(physics_ob->userdata_type == 0 && physics_ob->userdata != 0) // If userdata type is WorldObject:
 			{
-				PhysicsObject* physics_ob = *it;
-
-				JPH::Vec3 pos;
-				JPH::Quat rot;
-				body_interface.GetPositionAndRotation(physics_ob->jolt_body_id, pos, rot);
-
-				//conPrint("Setting active object " + toString(ob->jolt_body_id.GetIndex()) + " state from jolt: " + toString(pos.GetX()) + ", " + toString(pos.GetY()) + ", " + toString(pos.GetZ()));
-
-				const Vec4f new_pos = toVec4fPos(pos);
-				const Quatf new_rot = toQuat(rot);
-
-				physics_ob->rot = new_rot;
-				physics_ob->pos = new_pos;
-
-				if(physics_ob->userdata_type == 0 && physics_ob->userdata != 0) // If userdata type is WorldObject:
-				{
 #ifndef NDEBUG
-					if(world_state->objects.find(physics_ob->ob_uid) == world_state->objects.end())
-					{
-						conPrint("Error: UID " + physics_ob->ob_uid.toString() + " not found for physics ob");
-						assert(0);
-					}
+				if(world_state->objects.find(physics_ob->ob_uid) == world_state->objects.end())
+				{
+					conPrint("Error: UID " + physics_ob->ob_uid.toString() + " not found for physics ob");
+					assert(0);
+				}
 #endif
-					WorldObject* ob = (WorldObject*)physics_ob->userdata;
-					assert(ob->physics_object == physics_ob);
+				WorldObject* ob = (WorldObject*)physics_ob->userdata;
+				assert(ob->physics_object == physics_ob);
 
-					// Scripted objects have their opengl transform set directly in evalObjectScript(), so we don't need to set it from the physics object.
-					// We will set the opengl transform in Scripting::evalObjectScript() as it should be slightly more efficient (due to computing ob_to_world_inv_transpose directly).
-					// There is also code in Scripting::evalObjectScript that computes a custom world space AABB that doesn't oscillate in size with animations.
-					// For path-controlled objects, however, we will set the OpenGL transform from the physics engine with the code below.
-					if(physics_ob->isDynamic() || (physics_ob->isKinematic() && ob->is_path_controlled))
+				// Scripted objects have their opengl transform set directly in evalObjectScript(), so we don't need to set it from the physics object.
+				// We will set the opengl transform in Scripting::evalObjectScript() as it should be slightly more efficient (due to computing ob_to_world_inv_transpose directly).
+				// There is also code in Scripting::evalObjectScript that computes a custom world space AABB that doesn't oscillate in size with animations.
+				// For path-controlled objects, however, we will set the OpenGL transform from the physics engine with the code below.
+				if(physics_ob->isDynamic() || (physics_ob->isKinematic() && ob->is_path_controlled))
+				{
+					// conPrint("Setting object state for ob " + ob->uid.toString() + " from jolt");
+
+					const bool ob_picked_up = (this->selected_ob.ptr() == ob) && this->selected_ob_picked_up;
+
+					if(!ob_picked_up || getPathControllerForOb(*ob)) // Don't update selected object with physics engine state, unless it is path controlled.
 					{
-						// conPrint("Setting object state for ob " + ob->uid.toString() + " from jolt");
-
-						const bool ob_picked_up = (this->selected_ob.ptr() == ob) && this->selected_ob_picked_up;
-
-						if(!ob_picked_up || getPathControllerForOb(*ob)) // Don't update selected object with physics engine state, unless it is path controlled.
+						// Set object world state.  We want to do this for dynamic objects, so that if they are reloaded on LOD changes, the position is correct.
+						// We will also reduce smooth_translation and smooth_rotation over time here.
+						if(physics_ob->isDynamic())
 						{
-							// Set object world state.  We want to do this for dynamic objects, so that if they are reloaded on LOD changes, the position is correct.
-							// We will also reduce smooth_translation and smooth_rotation over time here.
-							if(physics_ob->isDynamic())
-							{
-								Vec4f unit_axis;
-								float angle;
-								physics_ob->rot.toAxisAndAngle(unit_axis, angle);
+							Vec4f unit_axis;
+							float angle;
+							physics_ob->rot.toAxisAndAngle(unit_axis, angle);
 
-								ob->pos = Vec3d(pos.GetX(), pos.GetY(), pos.GetZ());
-								ob->axis = Vec3f(unit_axis);
-								ob->angle = angle;
+							ob->pos = Vec3d(pos);
+							ob->axis = Vec3f(unit_axis);
+							ob->angle = angle;
 
-								// Reduce smooth_translation and smooth_rotation over time to zero / identity rotation.  NOTE: This is deliberately before the getSmoothedObToWorldMatrix() call below,
-								// so that getSmoothedObToWorldMatrix() result is unchanged over the rest of this frame.
-								const float smooth_change_factor = (1 - PhysicsObject::SMOOTHING_DECAY_RATE * myMin(0.1f, (float)dt));
-								assert(smooth_change_factor >= 0 && smooth_change_factor < 1);
-								physics_ob->smooth_translation *= smooth_change_factor;
-								physics_ob->smooth_rotation = Quatf::nlerp(Quatf::identity(), physics_ob->smooth_rotation, smooth_change_factor);
-							}
+							// Reduce smooth_translation and smooth_rotation over time to zero / identity rotation.  NOTE: This is deliberately before the getSmoothedObToWorldMatrix() call below,
+							// so that getSmoothedObToWorldMatrix() result is unchanged over the rest of this frame.
+							const float smooth_change_factor = (1 - PhysicsObject::SMOOTHING_DECAY_RATE * myMin(0.1f, (float)dt));
+							assert(smooth_change_factor >= 0 && smooth_change_factor < 1);
+							physics_ob->smooth_translation *= smooth_change_factor;
+							physics_ob->smooth_rotation = Quatf::nlerp(Quatf::identity(), physics_ob->smooth_rotation, smooth_change_factor);
+						}
 
-							const Matrix4f ob_to_world = physics_ob->getSmoothedObToWorldMatrix();
+						const Matrix4f ob_to_world = physics_ob->getSmoothedObToWorldMatrix();
 
-							// Update OpenGL object
-							if(ob->opengl_engine_ob)
-							{
-								ob->opengl_engine_ob->ob_to_world_matrix = ob_to_world;
+						// Update OpenGL object
+						if(ob->opengl_engine_ob)
+						{
+							ob->opengl_engine_ob->ob_to_world_matrix = ob_to_world;
 
-								//const js::AABBox prev_gl_aabb_ws = ob->opengl_engine_ob->aabb_ws;
-								opengl_engine->updateObjectTransformData(*ob->opengl_engine_ob);
+							//const js::AABBox prev_gl_aabb_ws = ob->opengl_engine_ob->aabb_ws;
+							opengl_engine->updateObjectTransformData(*ob->opengl_engine_ob);
 
-								// For objects with instances (which will have a non-null instance_matrix_vbo), we want to use the AABB we computed in evalObjectScript(), which contains all the instance AABBs,
-								// and will have been overwritten in updateObjectTransformData().
-								//if(ob->opengl_engine_ob->instance_matrix_vbo.nonNull())
-								//	ob->opengl_engine_ob->aabb_ws = prev_gl_aabb_ws;
-								//else
-								//{
-									ob->doTransformChanged(ob_to_world, ob->scale.toVec4fVector()); // Update info used for computing LOD level.
-								//}
-							}
+							// For objects with instances (which will have a non-null instance_matrix_vbo), we want to use the AABB we computed in evalObjectScript(), which contains all the instance AABBs,
+							// and will have been overwritten in updateObjectTransformData().
+							//if(ob->opengl_engine_ob->instance_matrix_vbo.nonNull())
+							//	ob->opengl_engine_ob->aabb_ws = prev_gl_aabb_ws;
+							//else
+							//{
+								ob->doTransformChanged(ob_to_world, ob->scale.toVec4fVector()); // Update info used for computing LOD level.
+							//}
+						}
 
-							// Update audio source for the object, if it has one.
-							if(ob->audio_source)
-							{
-								ob->audio_source->pos = ob->getCentroidWS();
-								audio_engine.sourcePositionUpdated(*ob->audio_source);
-							}
+						// Update audio source for the object, if it has one.
+						if(ob->audio_source)
+						{
+							ob->audio_source->pos = ob->getCentroidWS();
+							audio_engine.sourcePositionUpdated(*ob->audio_source);
+						}
 
-							// Move the emitter of a particle emitter object with the object, using the same smoothed transform as the OpenGL object.
-							if(ob->object_type == WorldObject::ObjectType_ParticleEmitter)
-							{
-								const Vec4f effective_pos = physics_ob->smooth_translation + physics_ob->pos;
-								const Quatf effective_rot = physics_ob->smooth_rotation    * physics_ob->rot;
-								updateParticleEmitterForObject(*ob, Vec3d(effective_pos[0], effective_pos[1], effective_pos[2]), effective_rot);
-							}
+						// Move the emitter of a particle emitter object with the object, using the same smoothed transform as the OpenGL object.
+						if(ob->object_type == WorldObject::ObjectType_ParticleEmitter)
+						{
+							const Vec4f effective_pos = physics_ob->smooth_translation + physics_ob->pos;
+							const Quatf effective_rot = physics_ob->smooth_rotation    * physics_ob->rot;
+							updateParticleEmitterForObject(*ob, Vec3d(effective_pos[0], effective_pos[1], effective_pos[2]), effective_rot);
+						}
 
-							// For dynamic objects that we are physics-owner of, get some extra state needed for physics snapshots
-							if(physics_ob->isDynamic() && isObjectPhysicsOwnedBySelf(*ob, global_time))
-							{
-								JPH::Vec3 linear_vel, angular_vel;
-								body_interface.GetLinearAndAngularVelocity(physics_ob->jolt_body_id, linear_vel, angular_vel);
+						// For dynamic objects that we are physics-owner of, get some extra state needed for physics snapshots
+						if(physics_ob->isDynamic() && isObjectPhysicsOwnedBySelf(*ob, global_time))
+						{
+							assert(!body->IsStatic());
+							JPH::Vec3 linear_vel  = body->GetLinearVelocity();
+							JPH::Vec3 angular_vel = body->GetAngularVelocity();
 
-								if(!BitUtils::isBitSet(ob->from_remote_dirty, WorldObject::LINEAR_VEL_DIRTY)) // Don't overwrite a linear velocity from an ObjectLinearVelChanged message that hasn't been applied yet.
-									ob->linear_vel = toVec4fVec(linear_vel);
-								ob->angular_vel = toVec4fVec(angular_vel);
+							if(!BitUtils::isBitSet(ob->from_remote_dirty, WorldObject::LINEAR_VEL_DIRTY)) // Don't overwrite a linear velocity from an ObjectLinearVelChanged message that hasn't been applied yet.
+								ob->linear_vel = toVec4fVec(linear_vel);
+							ob->angular_vel = toVec4fVec(angular_vel);
 
-								// Mark as from-local-physics-dirty to send a physics transform updated message to the server
-								ob->from_local_dirty |= WorldObject::PHYSICS_TRANSFORM_DIRTY;
-								this->world_state->dirty_from_local_objects.insert(ob);
+							// Mark as from-local-physics-dirty to send a physics transform updated message to the server
+							ob->from_local_dirty |= WorldObject::PHYSICS_TRANSFORM_DIRTY;
+							this->world_state->dirty_from_local_objects.insert(ob);
 
-								// Check for sending of renewal of object physics ownership message
-								checkRenewalOfPhysicsOwnershipOfObject(*ob, global_time);
-							}
+							// Check for sending of renewal of object physics ownership message
+							checkRenewalOfPhysicsOwnershipOfObject(*ob, global_time);
 						}
 					}
 				}
-				// Note that for instances, their OpenGL ob transform has effectively been set when instance_matrices was updated when evaluating scripts.
-				// So we don't need to set it from the physics object.
 			}
+			// Note that for instances, their OpenGL ob transform has effectively been set when instance_matrices was updated when evaluating scripts.
+			// So we don't need to set it from the physics object.
+		}
 
+		{
+			Lock lock(physics_world->newly_activated_obs_mutex);
 			// Process newly activated physics objects
 			for(auto it = physics_world->newly_activated_obs.begin(); it != physics_world->newly_activated_obs.end(); ++it)
 			{
@@ -7160,10 +7159,11 @@ void GUIClient::timerEvent(const MouseCursorState& mouse_cursor_state)
 					if(ui_interface->showPhysicsObOwnershipEnabled())
 						obs_with_diagnostic_vis.insert(ob);
 				}
+				physics_ob->newly_activated_obs_index = std::numeric_limits<uint32>::max(); // Mark as removed from newly_activated_obs as newly_activated_obs is about to be cleared.
 			}
 			physics_world->newly_activated_obs.clear();
 
-		} // End activated_obs_mutex scope
+		} // End newly_activated_obs_mutex scope
 
 
 		// Get camera position, if we are in a vehicle.
