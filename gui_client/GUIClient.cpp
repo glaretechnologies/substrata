@@ -17868,7 +17868,8 @@ void GUIClient::updatePrecipitationEmitter()
 		return;
 	}
 
-	const ParticleEmitterSettings emitter_settings = LuaScriptParticles::makeEmitterSettings(connected_world_settings.precipitation_particle_params, cam_controller.getPosition(), /*burst=*/false);
+	ParticleEmitterSettings emitter_settings = LuaScriptParticles::makeEmitterSettings(connected_world_settings.precipitation_particle_params, cam_controller.getPosition(), /*burst=*/false);
+	emitter_settings.wrap = true; // Keep the camera surrounded by particles as it moves.
 
 	// ParticleRenderer can't change num_particles on an existing emitter, so re-add the emitter if it changed.
 	if(precipitation_emitter && (precipitation_emitter->settings.num_particles != emitter_settings.num_particles))

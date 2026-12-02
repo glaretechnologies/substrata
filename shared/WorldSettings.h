@@ -105,6 +105,7 @@ public:
 
 	// Rain, snow etc.  Used if PRECIPITATION_ENABLED_FLAG is set in flags.  Each client shows it with an emitter that follows its camera.
 	// velocity is in world space.  num_particles can be up to MAX_NUM_PRECIPITATION_PARTICLES.
+	// emit_radius is the half-width of the cube around the camera that the particles fill: they wrap around inside it as the camera moves.
 	ParticleParams precipitation_particle_params;
 	static const int MAX_NUM_PRECIPITATION_PARTICLES = 200000;
 
