@@ -732,7 +732,7 @@ void PhysicsWorld::moveKinematicObject(PhysicsObject& object, const Vec4f& trans
 {
 	if(!object.jolt_body_id.IsInvalid()) // If we are updating Jolt state, and this object has a corresponding Jolt object:
 	{
-		JPH::BodyInterface& body_interface = physics_system->GetBodyInterface();
+		JPH::BodyInterface& body_interface = physics_system->GetBodyInterfaceNoLock(); // No body locking needed: called outside of Update(), and each caller moves only its own object's body, so no two threads access the same body.  Activation is still guarded by Jolt's active bodies mutex.
 
 		if(body_interface.GetMotionType(object.jolt_body_id) == JPH::EMotionType::Kinematic)
 		{
