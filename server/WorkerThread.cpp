@@ -1407,11 +1407,13 @@ void WorkerThread::doRun()
 				// See if we have any pending data to send in the data_to_send queue, and if so, send all pending data.
 				if(VERBOSE) conPrint("WorkerThread: checking for pending data to send...");
 
-				// We don't want to do network writes while holding the data_to_send_mutex.  So copy to temp_data_to_send.
+				// We don't want to do network writes while holding the data_to_send_mutex.  So move data_to_send's contents to temp_data_to_send.
 				{
 					Lock lock(data_to_send_mutex);
-					temp_data_to_send = data_to_send;
+					temp_data_to_send.swapWith(data_to_send);
 					data_to_send.clear();
+
+					// temp_data_to_send now holds what was in data_to_send, and data_to_send is empty.
 				}
 
 				if(temp_data_to_send.nonEmpty())
