@@ -4186,15 +4186,37 @@ void WorkerThread::enqueueDataToSend(const SocketBufferOutStream& packet) // thr
 }
 
 
+// Maximum amount of data queued in data_to_send and not yet written to the socket.  Data accumulates there when the client isn't reading it.
+static const size_t MAX_QUEUED_SEND_BYTES = 32 * 1024 * 1024;
+
+
 void WorkerThread::enqueueDataToSend(const ArrayRef<uint8> data) // threadsafe
 {
 	// Append data to data_to_send
 	if(!data.empty())
 	{
-		Lock lock(data_to_send_mutex);
-		const size_t write_i = data_to_send.size();
-		data_to_send.resize(write_i + data.size());
-		std::memcpy(&data_to_send[write_i], data.data(), data.size());
+		bool queue_full = false;
+		{
+			Lock lock(data_to_send_mutex);
+			if(data_to_send.size() + data.size() > MAX_QUEUED_SEND_BYTES)
+				queue_full = true;
+			else
+			{
+				const size_t write_i = data_to_send.size();
+				data_to_send.resize(write_i + data.size());
+				std::memcpy(&data_to_send[write_i], data.data(), data.size());
+			}
+		} // End lock scope
+
+		if(queue_full)
+		{
+			if(!should_quit)
+			{
+				// Log a message about this client, once.
+				conPrint("WorkerThread: send queue full (Would exceed " + toString(MAX_QUEUED_SEND_BYTES) + " B), disconnecting client.");
+				should_quit = 1;
+			}
+		}
 	}
 
 	event_fd.notify();
