@@ -112,10 +112,9 @@ static void runTest(std::function<void()> test_func, size_t max_leaked_bytes_all
 {
 	// Do mem snapshotting for leak detection.
 #if defined(_DEBUG) && defined(_MSC_VER)
-	_CrtMemState start_state, end_state, diff;
+	_CrtMemState start_state, end_state;
 	memset(&start_state, 0, sizeof(_CrtMemState));
 	memset(&end_state,   0, sizeof(_CrtMemState));
-	memset(&diff,        0, sizeof(_CrtMemState));
 	_CrtMemCheckpoint(&start_state); // Capture memory state snapshot.
 #endif
 
@@ -127,14 +126,19 @@ static void runTest(std::function<void()> test_func, size_t max_leaked_bytes_all
 	// Where N is the number given in braces in the error message printed to the console.
 	// This approach works better running in indigo_console, beacuse QT does a lot of allocations that differ in quantity each execution.
 	_CrtMemCheckpoint(&end_state);
-	if(_CrtMemDifference(&diff, &start_state, &end_state) != 0)
+
+	const size_t start_size = start_state.lSizes[_NORMAL_BLOCK] + start_state.lSizes[_CLIENT_BLOCK];
+	const size_t end_size   = end_state.  lSizes[_NORMAL_BLOCK] + end_state.  lSizes[_CLIENT_BLOCK];
+	const int64 delta = (int64)end_size - (int64)start_size;
+	if(delta > 0)
 	{
-		const size_t leaked_bytes = diff.lSizes[_NORMAL_BLOCK] + diff.lSizes[_CLIENT_BLOCK];
+		conPrint("***** Test leaked " + toString(delta) + " B *****");
+		const size_t leaked_bytes = delta;
 		if(leaked_bytes > max_leaked_bytes_allowed)
 		{
 			_CrtMemDumpAllObjectsSince(&start_state);
 
-			conPrint("Memory Leak Detected (" + toString(leaked_bytes) + " B) exceeding allowed size of (" + toString(max_leaked_bytes_allowed) + " B) : " + std::string(__FILE__) + ", line " + toString((int)__LINE__));
+			conPrint("Memory Leak Detected: " + toString(leaked_bytes) + " B, exceeding allowed leak size of " + toString(max_leaked_bytes_allowed) + " B");
 			#if defined(_WIN32)
 			__debugbreak();
 			#endif

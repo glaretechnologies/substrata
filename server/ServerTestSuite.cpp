@@ -72,34 +72,40 @@ Copyright Glare Technologies Limited 2023 -
 
 
 // Run some test code, while checking for memory leaks, if we are running in debug mode on Windows.
-static void runTest(std::function<void()> test_func, bool mem_leak_allowed = false)
+static void runTest(std::function<void()> test_func, size_t max_leaked_bytes_allowed = 0)
 {
 	// Do mem snapshotting for leak detection.
 #if defined(_DEBUG) && defined(_MSC_VER)
-	_CrtMemState start_state, end_state, diff;
+	_CrtMemState start_state, end_state;
 	memset(&start_state, 0, sizeof(_CrtMemState));
 	memset(&end_state,   0, sizeof(_CrtMemState));
-	memset(&diff,        0, sizeof(_CrtMemState));
-	if(!mem_leak_allowed)
-		_CrtMemCheckpoint(&start_state); // Capture memory state snapshot.
+	_CrtMemCheckpoint(&start_state); // Capture memory state snapshot.
 #endif
 
 	test_func(); // Run the test
 
 #if defined(_DEBUG) && defined(_MSC_VER)
-	if(!mem_leak_allowed)
+	// If a memory leak is detected, you can tell VS to break at that particular allocation number, next time you run the program again with
+	// _CrtSetBreakAlloc(N);
+	// Where N is the number given in braces in the error message printed to the console.
+	// This approach works better running in indigo_console, beacuse QT does a lot of allocations that differ in quantity each execution.
+	_CrtMemCheckpoint(&end_state);
+
+	const size_t start_size = start_state.lSizes[_NORMAL_BLOCK] + start_state.lSizes[_CLIENT_BLOCK];
+	const size_t end_size   = end_state.  lSizes[_NORMAL_BLOCK] + end_state.  lSizes[_CLIENT_BLOCK];
+	const int64 delta = (int64)end_size - (int64)start_size;
+	if(delta > 0)
 	{
-		// If a memory leak is detected, you can tell VS to break at that particular allocation number, next time you run the program again with
-		// _CrtSetBreakAlloc(N);
-		// Where N is the number given in braces in the error message printed to the console.
-		// This approach works better running in indigo_console, beacuse QT does a lot of allocations that differ in quantity each execution.
-		_CrtMemCheckpoint(&end_state);
-		if(_CrtMemDifference(&diff, &start_state, &end_state) != 0)
+		conPrint("***** Test leaked " + toString(delta) + " B *****");
+		const size_t leaked_bytes = delta;
+		if(leaked_bytes > max_leaked_bytes_allowed)
 		{
 			_CrtMemDumpAllObjectsSince(&start_state);
 
-			conPrint("Memory Leak Detected: " + std::string(__FILE__) + ", line " + toString((int)__LINE__));
-			assert(!"Memory Leak Detected");
+			conPrint("Memory Leak Detected: " + toString(leaked_bytes) + " B, exceeding allowed leak size of " + toString(max_leaked_bytes_allowed) + " B");
+			#if defined(_WIN32)
+			__debugbreak();
+			#endif
 			exit(1);
 		}
 	}
@@ -127,7 +133,7 @@ void ServerTestSuite::test()
 	runTest([&]() { LuaTests::test();													});
 	runTest([&]() { LuaUtils::test();													});
 	runTest([&]() { LuaSerialisation::test();											});
-	runTest([&]() { ServerLuaScriptTests::test();										}, /*mem leak allowed=*/true); // TLS leaks some mem in doHTTPGetRequestAsync tests
+	runTest([&]() { ServerLuaScriptTests::test();										}, /*max_leaked_bytes_allowed=*/5000); // TLS leaks some mem in doHTTPGetRequestAsync tests
 	runTest([&]() { JSONParser::test();													});
 	runTest([&]() { js::VectorUnitTests::test();										});
 	runTest([&]() { WorldHandlers::test();												});
@@ -152,20 +158,20 @@ void ServerTestSuite::test()
 	runTest([&]() { SHA256::test();														});
 	runTest([&]() { Keccak256::test();													});
 	runTest([&]() { WorldMaterial::test();												});
-	runTest([&]() { LODGeneration::test();												}, /*mem leak allowed=*/true); // NOTE: leaking mem for some reason, basis code probably.
+	runTest([&]() { BasisDecoder::test();												}, /*max_leaked_bytes_allowed=*/86000); // Basis leaks the first time - some global table init in basisu_encoder_init()
+	runTest([&]() { LODGeneration::test();												});
 	runTest([&]() { ChunkGenThread::test();												});
 	runTest([&]() { WebSocketTests::test();												});
 	runTest([&]() { GIFDecoder::test();													});
 	runTest([&]() { PNGDecoder::test(".");												});
-	runTest([&]() { glare::BestFitAllocator::test();									}, /*mem leak allowed=*/true); // Some tests intentionally leak mem
+	runTest([&]() { glare::BestFitAllocator::test();									});
 	runTest([&]() { FormatDecoderGLTF::test();											});
 	runTest([&]() { DatabaseTests::test();												});
 	runTest([&]() { RLP::test();														});
 	runTest([&]() { Signing::test();													});
 	runTest([&]() { AccountHandlers::test();											});
-	runTest([&]() { HTTPClient::test();													}, /*mem leak allowed=*/true); // LibreSSL allocates and leaves some process-global state: X509 issuer cache entries + mutex CRITICAL_SECTIONs.
+	runTest([&]() { HTTPClient::test();													}, /*max_leaked_bytes_allowed=*/1600); // LibreSSL allocates and leaves some process-global state: X509 issuer cache entries + mutex CRITICAL_SECTIONs.
 	runTest([&]() { web::WebWorkerThreadTests::test();									});
-	runTest([&]() { BasisDecoder::test();												}, /*mem leak allowed=*/true); // Basis code seems to leak
 	
 	// runTest([&]() { BatchedMeshTests::test();										}); // Uses some Indigo files
 	// runTest([&]() { Infura::test();													}); // Don't hit up Infura API usually
