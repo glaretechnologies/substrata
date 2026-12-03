@@ -65,6 +65,7 @@ private:
 
 	Reference<ServerWorldState> cur_world_state; // World the client is connected to.  Only use from this thread, other threads should use m_cur_world_state.
 
+	Mutex socket_mutex;
 	Reference<SocketInterface> socket;
 	Server* server;
 	EventFD event_fd;	

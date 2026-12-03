@@ -4142,11 +4142,12 @@ void WorkerThread::doRun()
 
 	// Remove thread-local OpenSSL error state, to avoid leaking it.
 	// NOTE: have to destroy socket first, before calling OpenSSL::threadCleanup(), otherwise memory will just be reallocated.
-	if(socket.nonNull())
+
+	// Set socket ptr to null, under a socket_mutex lock, because we might be reading the socket ptr from another thread in kill() concurrently.
 	{
-		assert(socket->getRefCount() == 1);
+		Lock lock(socket_mutex);
+		socket = nullptr;
 	}
-	socket = NULL;
 	OpenSSL::threadCleanup();
 }
 
@@ -4155,9 +4156,25 @@ void WorkerThread::kill()
 {
 	should_quit = true;
 
-	Reference<SocketInterface> socket_ = socket;
+	// Get the reference to socket while holding socket_mutex.
+	// This avoids the following race without a mutex:
+	// WorkerThread                             this thread
+	// ------------                             -----------------
+	//                                          Reads socket ptr 
+	// decr socket ref count to 0         
+	//                                          increments socket ref count to 1                                      
+	// destroys socket since ref count was 0
+	//
+	//                                          Uses destroyed socket
+
+	SocketInterfaceRef socket_;
+	{
+		Lock lock(socket_mutex);
+		socket_ = socket;
+	}
+	
 	if(socket_)
-		socket_->ungracefulShutdown();
+		socket_->shutdownAndClose();
 }
 
 

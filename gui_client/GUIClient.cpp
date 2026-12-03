@@ -14478,7 +14478,7 @@ void GUIClient::disconnectFromServerAndClearAllObjects() // Remove any WorldObje
 			if(this->client_thread_manager.getNumThreads() > 0)
 			{
 				if(client_thread.nonNull())
-					this->client_thread->killConnection(); // Calls ungracefulShutdown on socket, which should interrupt any blocking socket calls.
+					this->client_thread->killConnection(); // Calls shutdownAndClose on socket, which should interrupt any blocking socket calls.
 
 				this->client_thread = NULL;
 				this->client_thread_manager.killThreadsBlocking();

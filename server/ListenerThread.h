@@ -12,6 +12,7 @@ Code By Nicholas Chapman.
 #include <MyThread.h>
 #include <ThreadManager.h>
 #include <AtomicInt.h>
+#include <Mutex.h>
 #include <set>
 #include <string>
 class PrintOutput;
@@ -45,6 +46,7 @@ private:
 
 	Reference<CurrentTLSServerContextPointer> current_tls_context_ptr;
 
+	Mutex sock_mutex;
 	Reference<MySocket> m_sock;
 	glare::AtomicInt should_quit;
 };

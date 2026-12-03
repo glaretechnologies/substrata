@@ -43,14 +43,14 @@ void UploadResourceThread::kill()
 
 
 // This executes in the DownloadResourcesThread context.
-// We call ungracefulShutdown() on the socket.  This results in any current blocking call returning with WSAEINTR ('blocking operation was interrupted by a call to WSACancelBlockingCall')
+// We call shutdownAndClose() on the socket.  This results in any current blocking call returning with WSAEINTR ('blocking operation was interrupted by a call to WSACancelBlockingCall')
 #if defined(_WIN32)
 static void asyncProcedure(uint64 data)
 {
 	UploadResourceThread* upload_thread = (UploadResourceThread*)data;
 	SocketInterfaceRef socket = upload_thread->socket;
-	if(socket.nonNull())
-		socket->ungracefulShutdown();
+	if(socket)
+		socket->shutdownAndClose();
 
 	upload_thread->decRefCount();
 }
@@ -63,8 +63,8 @@ void UploadResourceThread::killConnection()
 	this->incRefCount();
 	QueueUserAPC(asyncProcedure, this->getHandle(), /*data=*/(ULONG_PTR)this);
 #else
-	if(socket.nonNull())
-		socket->ungracefulShutdown();
+	if(socket)
+		socket->shutdownAndClose();
 #endif
 }
 

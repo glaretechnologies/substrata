@@ -84,13 +84,13 @@ void ClientThread::kill()
 
 
 // This executes in the ClientThread context.
-// We call ungracefulShutdown() on the socket.  This results in any current blocking call returning with WSAEINTR ('blocking operation was interrupted by a call to WSACancelBlockingCall')
+// We call shutdownAndClose() on the socket.  This results in any current blocking call returning with WSAEINTR ('blocking operation was interrupted by a call to WSACancelBlockingCall')
 #if defined(_WIN32)
 static void asyncProcedure(uint64 data)
 {
 	ClientThread* client_thread = (ClientThread*)data;
-	if(client_thread->socket.nonNull())
-		client_thread->socket->ungracefulShutdown();
+	if(client_thread->socket)
+		client_thread->socket->shutdownAndClose();
 
 	client_thread->decRefCount();
 }
@@ -103,8 +103,8 @@ void ClientThread::killConnection()
 	this->incRefCount();
 	QueueUserAPC(asyncProcedure, this->getHandle(), /*data=*/(ULONG_PTR)this);
 #else
-	if(socket.nonNull())
-		socket->ungracefulShutdown();
+	if(socket)
+		socket->shutdownAndClose();
 #endif
 }
 

@@ -64,7 +64,10 @@ void ListenerThread::doRun()
 		else
 			throw MySocketExcep("Failed to bind and listen.");
 
-		m_sock = sock;
+		{
+			Lock lock(sock_mutex);
+			m_sock = sock;
+		}
 
 		while(!should_quit)
 		{
@@ -130,7 +133,12 @@ void ListenerThread::kill()
 {
 	should_quit = 1;
 
-	MySocketRef sock = this->m_sock;
+	MySocketRef sock;
+	{
+		Lock lock(sock_mutex);
+		sock = this->m_sock;
+	}
+	
 	if(sock)
-		sock->ungracefulShutdown();
+		sock->shutdownAndClose(); // Interrupts a blocked accept().  should_quit is already set, so the listener thread won't use the socket after accept() returns.
 }

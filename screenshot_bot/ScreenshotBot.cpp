@@ -356,7 +356,7 @@ int main(int argc, char* argv[])
 							conPrint("A while has elapsed since receiving a screenshot command, terminating GUI process.");
 
 							conPrint("Closing socket..");
-							to_gui_socket->ungracefulShutdown();
+							to_gui_socket->shutdownAndClose();
 							to_gui_socket = NULL;
 							conPrint("Closed socket..");
 
