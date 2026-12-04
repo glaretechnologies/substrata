@@ -563,6 +563,7 @@ public:
 	Reference<Indigo::SceneNodeModel> indigo_model_node;
 #endif
 
+	// Set iff the object is in GUIClient::selected_obs.  ClientThread can't read selected_obs, which is main-thread only, so it reads this flag instead, under the world state mutex.
 	bool is_selected;
 
 	//Vec3d last_pos; // Used by proximity loader
