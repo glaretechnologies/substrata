@@ -84,6 +84,7 @@ Copyright Glare Technologies Limited 2024 -
 #include "../utils/TaskManager.h"
 #include "../utils/SocketBufferOutStream.h"
 #include "../utils/StringUtils.h"
+#include "../utils/ContainerUtils.h"
 #include "../utils/FileUtils.h"
 #include "../utils/FileChecksum.h"
 #include "../utils/AtomicInt.h"
@@ -175,6 +176,7 @@ GUIClient::GUIClient(const std::string& base_dir_path_, const std::string& appda
 	last_physics_sim_time(0),
 	voxel_edit_marker_in_engine(false),
 	voxel_edit_face_marker_in_engine(false),
+	selected_obs(/*empty key=*/WorldObjectRef()),
 	selected_ob_picked_up(false),
 	process_model_loaded_next(true),
 	load_distance(0),
@@ -229,7 +231,10 @@ GUIClient::GUIClient(const std::string& base_dir_path_, const std::string& appda
 	last_ping_send_time(-1000),
 	gear_item_update_sender(/*send period=*/2.0),
 	draw_chunks(true),
-	last_create_object_token(std::numeric_limits<uint64>::max())
+	last_create_object_token(std::numeric_limits<uint64>::max()),
+	select_created_begin_token(0),
+	select_created_end_token(0),
+	num_created_obs_selected(0)
 {
 	ZoneScoped; // Tracy profiler
 
@@ -3101,8 +3106,8 @@ void GUIClient::loadModelForObject(WorldObject* ob, WorldStateLock& world_state_
 			}
 		}
 
-		if((this->selected_ob == ob))
-			selectObject(ob, /*selected mat index=*/0); // Re-select object now that the graphics may have been loaded
+		if(this->selected_obs.contains(ob))
+			addSelectionVisualsForObject(*ob); // Now that the graphics may have been loaded
 
 		//print("\tModel loaded. (Elapsed: " + timer.elapsedStringNSigFigs(4) + ")");
 	}
@@ -3257,9 +3262,9 @@ void GUIClient::loadPresentObjectGraphicsAndPhysicsModels(WorldObject* ob, const
 
 	loadScriptForObject(ob, world_state_lock); // Load any script for the object.
 
-	// If we replaced the model for selected_ob, reselect it.
-	if(this->selected_ob == ob)
-		selectObject(ob, /*selected_mat_index=*/0);
+	// If we replaced the model for a selected object, add the selection visuals to the new model.
+	if(this->selected_obs.contains(ob))
+		addSelectionVisualsForObject(*ob);
 }
 
 
@@ -3735,7 +3740,7 @@ void GUIClient::loadScriptForObject(WorldObject* ob, WorldStateLock& world_state
 				ob->is_path_controlled = true;
 
 				// conPrint("Added path controller, path_controllers.size(): " + toString(path_controllers.size()));
-				if(ob->isDynamic() && (ob->creator_id == this->logged_in_user_id) && (selected_ob == ob))
+				if(ob->isDynamic() && (ob->creator_id == this->logged_in_user_id) && ob->is_selected)
 					showErrorNotification("Object with follow-path script has the 'dynamic' physics option enabled.  Disable it for the follow-path script to work.");
 			}
 
@@ -3745,7 +3750,7 @@ void GUIClient::loadScriptForObject(WorldObject* ob, WorldStateLock& world_state
 				// conPrint("Added hover car script to object");
 			}
 
-			if(ob == selected_ob.ptr())
+			if(getSingleSelectedOb() == ob) // Path visualisation is only shown for a single selected object.
 				createPathControlledPathVisObjects(*ob); // Create or update 3d path visualisation.
 		}
 
@@ -3770,7 +3775,7 @@ void GUIClient::loadScriptForObject(WorldObject* ob, WorldStateLock& world_state
 		{
 			try
 			{
-				if((ob->creator_id == this->logged_in_user_id) && (selected_ob == ob))
+				if((ob->creator_id == this->logged_in_user_id) && ob->is_selected)
 					ui_interface->printFromLuaScript("Running script at " + Clock::get12HourClockLocalTimeOfDayString(), ob->uid);
 
 				ob->sub_lua_script = new SubstrataLuaScript(this->lua_vm, /*script output handler=*/this, ob->script, ob, this, world_state_lock);
@@ -4217,12 +4222,13 @@ void GUIClient::updateSelectedObjectPlacementBeamAndGizmos()
 	// NOTE: don't require a non-null opengl_engine_ob here - splat objects don't have one (they are drawn by
 	// GaussianSplatRenderer), but they still need the placement beam and the transform gizmo.  Use the world object's own
 	// transform and object-space AABB instead of the GL object's.
+	const WorldObjectRef selected_ob = getSingleSelectedOb(); // The placement beam is only shown for a single selected object.
 	if(selected_ob)
 	{
 		//-------------------- Update object placement beam - a beam that goes from the object to what's below it. -----------------------
-		const Matrix4f to_world = obToWorldMatrix(*this->selected_ob);
+		const Matrix4f to_world = obToWorldMatrix(*selected_ob);
 
-		const js::AABBox new_aabb_ws = this->selected_ob->getAABBOS().transformedAABBFast(to_world);
+		const js::AABBox new_aabb_ws = selected_ob->getAABBOS().transformedAABBFast(to_world);
 
 		// We need to determine where to trace down from.
 		// To find this point, first trace up *just* against the selected object.
@@ -4255,16 +4261,21 @@ void GUIClient::updateSelectedObjectPlacementBeamAndGizmos()
 			orientation * marker_scale_matrix;
 		if(opengl_engine->isObjectAdded(ob_placement_marker))
 			opengl_engine->updateObjectTransformData(*ob_placement_marker);
-
-		//----------------------- Update x, y, z axis arrows and rotation arcs. -----------------------
-		if(transform_gizmo)
-			transform_gizmo->update(to_world.getColumn(3));
 	}
 
-	if(selected_ob && selected_ob->edit_aabb)
+	//----------------------- Update x, y, z axis arrows and rotation arcs, at the selection pivot. -----------------------
+	if(transform_gizmo && selected_obs.nonEmpty())
+		transform_gizmo->update(getSelectionPivotWS());
+
+	// Update decal edit boxes
+	for(auto it = selected_obs.begin(); it != selected_obs.end(); ++it)
 	{
-		selected_ob->edit_aabb->ob_to_world_matrix = obToWorldMatrix(*selected_ob) * Matrix4f::translationMatrix(-DECAL_EDGE_AABB_WIDTH, -DECAL_EDGE_AABB_WIDTH, -DECAL_EDGE_AABB_WIDTH);
-		opengl_engine->updateObjectTransformData(*selected_ob->edit_aabb);
+		WorldObject* ob = it->ptr();
+		if(ob->edit_aabb)
+		{
+			ob->edit_aabb->ob_to_world_matrix = obToWorldMatrix(*ob) * Matrix4f::translationMatrix(-DECAL_EDGE_AABB_WIDTH, -DECAL_EDGE_AABB_WIDTH, -DECAL_EDGE_AABB_WIDTH);
+			opengl_engine->updateObjectTransformData(*ob->edit_aabb);
+		}
 	}
 }
 
@@ -4491,38 +4502,64 @@ void GUIClient::newCellInProximity(const Vec3<int>& cell_coords)
 }
 
 
-void GUIClient::tryToMoveObject(WorldObjectRef ob, /*const Matrix4f& tentative_new_to_world*/const Vec4f& desired_new_ob_pos)
+void GUIClient::tryToMoveSelectedObjects(const Vec4f& translation)
 {
+	if(selected_obs.empty())
+		return;
+
 	Lock lock(world_state->mutex);
 
-	// NOTE: opengl_ob is null for splat objects, which are drawn by GaussianSplatRenderer rather than as a GLObject, so use
-	// the world object's own transform and object-space AABB rather than the GL object's, and don't bail out when it's null.
-	Matrix4f tentative_new_to_world = obToWorldMatrix(*this->selected_ob);
-	tentative_new_to_world.setColumn(3, desired_new_ob_pos);
-
-	const js::AABBox tentative_new_aabb_ws = this->selected_ob->getAABBOS().transformedAABBFast(tentative_new_to_world);
-
-	// Check parcel permissions for this object
-	bool ob_pos_in_parcel;
-	const bool have_creation_perms = haveObjectWritePermissions(*this->selected_ob, tentative_new_aabb_ws, ob_pos_in_parcel);
-	if(!have_creation_perms)
+	// Work out the new position of each selected object, constrained so that it stays inside the parcel it is currently in.
+	js::Vector<EdgeMarker, 16> edge_markers;
+	std::vector<Vec3d> new_ob_positions;
+	new_ob_positions.reserve(selected_obs.size());
+	bool any_constrained = false;
+	bool shown_perms_error = false;
+	for(auto it = selected_obs.begin(); it != selected_obs.end(); ++it)
 	{
-		if(ob_pos_in_parcel)
-			showErrorNotification("You do not have write permissions, and are not an admin for this parcel.");
-		else
-			showErrorNotification("You can only move objects in a parcel that you have write permissions for.");
+		WorldObject* ob = it->ptr();
+
+		// NOTE: opengl_ob is null for splat objects, which are drawn by GaussianSplatRenderer rather than as a GLObject, so use
+		// the world object's own transform and object-space AABB rather than the GL object's, and don't bail out when it's null.
+		Matrix4f tentative_new_to_world = obToWorldMatrix(*ob);
+		tentative_new_to_world.setColumn(3, ob->pos.toVec4fPoint() + translation);
+
+		const js::AABBox tentative_new_aabb_ws = ob->getAABBOS().transformedAABBFast(tentative_new_to_world);
+
+		// Check parcel permissions for this object
+		bool ob_pos_in_parcel;
+		const bool have_creation_perms = haveObjectWritePermissions(*ob, tentative_new_aabb_ws, ob_pos_in_parcel);
+		if(!have_creation_perms && !shown_perms_error)
+		{
+			if(ob_pos_in_parcel)
+				showErrorNotification("You do not have write permissions, and are not an admin for this parcel.");
+			else
+				showErrorNotification("You can only move objects in a parcel that you have write permissions for.");
+			shown_perms_error = true;
+		}
+
+		js::Vector<EdgeMarker, 16> ob_edge_markers;
+		Vec3d new_ob_pos;
+		const bool new_transform_valid = clampObjectPositionToParcelForNewTransform(*ob,
+			ob->pos, // old ob pos
+			tentative_new_to_world, // tentative new transfrom
+			ob_edge_markers, // edge markers out.
+			new_ob_pos // new_ob_pos_out
+		);
+		if(!new_transform_valid)
+		{
+			showErrorNotification("New object position is not valid - You can only move objects in a parcel that you have write permissions for.");
+			return;
+		}
+
+		if(!ob_edge_markers.empty()) // Edge markers are added iff the position was constrained.
+			any_constrained = true;
+		for(size_t i=0; i<ob_edge_markers.size(); ++i)
+			edge_markers.push_back(ob_edge_markers[i]);
+
+		new_ob_positions.push_back(new_ob_pos);
 	}
 
-	// Constrain the new position of the selected object so it stays inside the parcel it is currently in.
-	js::Vector<EdgeMarker, 16> edge_markers;
-	Vec3d new_ob_pos;
-	const bool new_transform_valid = clampObjectPositionToParcelForNewTransform(*this->selected_ob,
-		this->selected_ob->pos, // old ob pos
-		tentative_new_to_world, // tentative new transfrom
-		edge_markers, // edge markers out.
-		new_ob_pos // new_ob_pos_out
-	);
-	if(new_transform_valid)
 	{
 		//----------- Display any edge markers -----------
 		// Add new edge markers if needed
@@ -4559,13 +4596,26 @@ void GUIClient::tryToMoveObject(WorldObjectRef ob, /*const Matrix4f& tentative_n
 			opengl_engine->updateObjectTransformData(*ob_denied_move_markers[i]);
 		}
 		//----------- End display edge markers -----------
-
-		doMoveObject(ob, new_ob_pos, this->selected_ob->getAABBOS());
-	} 
-	else // else if new transfrom not valid
-	{
-		showErrorNotification("New object position is not valid - You can only move objects in a parcel that you have write permissions for.");
 	}
+
+	// If several objects are selected, and any of them were constrained, they would move by different amounts, changing their arrangement, so don't move any of them.
+	if((selected_obs.size() > 1) && any_constrained)
+		return;
+
+	size_t i = 0;
+	for(auto it = selected_obs.begin(); it != selected_obs.end(); ++it)
+	{
+		WorldObjectRef ob = *it;
+		const Vec3d old_ob_pos = ob->pos;
+		doMoveObject(ob, new_ob_positions[i], ob->getAABBOS());
+
+		if(selected_obs.size() == 1)
+			this->selection_point_ws += (new_ob_positions[i] - old_ob_pos).toVec4fVector(); // The single object may have been constrained, so move the selection point by the amount the object actually moved.
+		i++;
+	}
+
+	if(selected_obs.size() > 1)
+		this->selection_point_ws += translation;
 }
 
 
@@ -6694,7 +6744,8 @@ void GUIClient::timerEvent(const MouseCursorState& mouse_cursor_state)
 		updateInfoUIForMousePosition(cursor_pos, cursor_gl_coords, /*mouse_event=*/NULL, /*cursor_is_mouse_cursor=*/use_mouse_cursor_as_cursor);
 	}
 
-	// Update AABB visualisation, if we are showing one.
+	// Update AABB visualisation, if we are showing one.  These are only shown for a single selected object.
+	const WorldObjectRef selected_ob = (aabb_os_vis_gl_ob.nonNull() || aabb_ws_vis_gl_ob.nonNull()) ? getSingleSelectedOb() : WorldObjectRef();
 	if(aabb_os_vis_gl_ob.nonNull() && selected_ob.nonNull())
 	{
 		aabb_os_vis_gl_ob->ob_to_world_matrix = selected_ob->obToWorldMatrix() * OpenGLEngine::AABBObjectTransform(selected_ob->getAABBOS().min_, selected_ob->getAABBOS().max_);
@@ -7118,7 +7169,7 @@ void GUIClient::timerEvent(const MouseCursorState& mouse_cursor_state)
 				{
 					// conPrint("Setting object state for ob " + ob->uid.toString() + " from jolt");
 
-					const bool ob_picked_up = (this->selected_ob.ptr() == ob) && this->selected_ob_picked_up;
+					const bool ob_picked_up = ob->is_selected && this->selected_ob_picked_up;
 
 					if(!ob_picked_up || getPathControllerForOb(*ob)) // Don't update selected object with physics engine state, unless it is path controlled.
 					{
@@ -7758,7 +7809,7 @@ void GUIClient::timerEvent(const MouseCursorState& mouse_cursor_state)
 						if(!ob_just_created_or_initially_sent) // Don't reload materials when we just created the object locally.
 						{
 							// Update transform for object and object materials in OpenGL engine
-							if(ob->opengl_engine_ob.nonNull() && (ob != selected_ob.getPointer())) // Don't update the selected object based on network messages, we will consider the local transform for it authoritative.
+							if(ob->opengl_engine_ob.nonNull() && !selected_obs.contains(ob)) // Don't update the selected object based on network messages, we will consider the local transform for it authoritative.
 							{
 								GLObjectRef opengl_ob = ob->opengl_engine_ob;
 
@@ -7782,10 +7833,10 @@ void GUIClient::timerEvent(const MouseCursorState& mouse_cursor_state)
 							}
 
 							// Particle emitter objects have no OpenGL object, so update their emitter here.  As above, the selected object's local state is authoritative.
-							if(ob != selected_ob.getPointer())
+							if(!selected_obs.contains(ob))
 								updateParticleEmitterForObject(*ob);
 
-							if(ob == selected_ob.ptr())
+							if(selected_obs.contains(ob))
 								ui_interface->objectModelURLUpdated(*ob); // Update model URL in UI if we have selected the object.
 
 
@@ -7842,15 +7893,10 @@ void GUIClient::timerEvent(const MouseCursorState& mouse_cursor_state)
 						{
 							// Got just created object
 
-							if(last_restored_ob_uid_in_edit.valid())
-							{
-								//conPrint("Adding mapping from " + last_restored_ob_uid_in_edit.toString() + " to " + ob->uid.toString());
-								recreated_ob_uid[last_restored_ob_uid_in_edit] = ob->uid;
-								last_restored_ob_uid_in_edit = UID::invalidUID();
-							}
-
 							if(ob->uid == this->last_created_ob_UID) // If this object is the last object explicitly created by the user:
 								selectObject(ob, /*selected_mat_index=*/0); // select it
+							else
+								addCreatedObjectToSelectionIfPending(ob);
 
 
 							ob->state = WorldObject::State_Alive;
@@ -7882,7 +7928,7 @@ void GUIClient::timerEvent(const MouseCursorState& mouse_cursor_state)
 
 						ob->lightmap_baking = false; // Since the lightmap URL has changed, we will assume that means the baking is done for this object.
 
-						if(ob == selected_ob.ptr())
+						if(selected_obs.contains(ob))
 							ui_interface->objectLightmapURLUpdated(*ob); // Update lightmap URL in UI if we have selected the object.
 					}
 
@@ -8073,10 +8119,10 @@ void GUIClient::timerEvent(const MouseCursorState& mouse_cursor_state)
 	} // end if(world_state)
 
 
-	// Move selected object if there is one and it is picked up, based on direction camera is currently facing.
-	if(this->selected_ob.nonNull() && selected_ob_picked_up)
+	// Move selected objects if they are picked up, based on direction camera is currently facing.
+	if(selected_obs.nonEmpty() && selected_ob_picked_up)
 	{
-		const bool allow_modification = objectModificationAllowedWithMsg(*this->selected_ob, "move");
+		const bool allow_modification = allSelectedObjectsModifiable("move");
 		if(allow_modification)
 		{
 			// Get direction for current mouse cursor position
@@ -8091,17 +8137,11 @@ void GUIClient::timerEvent(const MouseCursorState& mouse_cursor_state)
 			// Get the target position for the new selection point in world space.
 			const Vec4f new_sel_point_ws = origin + selection_vec_ws;
 
-			// Get the current position for the selection point on the object in world-space.
-			const Vec4f selection_point_ws = obToWorldMatrix(*this->selected_ob) * this->selection_point_os;
+			const Vec4f translation = new_sel_point_ws - this->selection_point_ws;
 
-			const Vec4f desired_new_ob_pos = this->selected_ob->pos.toVec4fPoint() + (new_sel_point_ws - selection_point_ws);
+			assert(translation.isFinite());
 
-			assert(desired_new_ob_pos.isFinite());
-
-			//Matrix4f tentative_new_to_world = this->selected_ob->opengl_engine_ob->ob_to_world_matrix;
-			//tentative_new_to_world.setColumn(3, desired_new_ob_pos);
-			//tryToMoveObject(tentative_new_to_world);
-			tryToMoveObject(this->selected_ob, desired_new_ob_pos);
+			tryToMoveSelectedObjects(translation); // Moves selection_point_ws as well.
 		}
 	}
 
@@ -9564,6 +9604,7 @@ void GUIClient::sendBuilderAIMessage(const std::string& text)
 		}
 	}
 
+	const WorldObjectRef selected_ob = getSingleSelectedOb();
 	context.have_selected_ob = selected_ob.nonNull() ? 1 : 0;
 	context.selected_ob_uid  = selected_ob.nonNull() ? selected_ob->uid.value() : 0;
 
@@ -10678,6 +10719,33 @@ void GUIClient::handleMessages(double global_time, double cur_time)
 			if(!handled_by_tracker && (m->result != Protocol::CreateObjectResult_Success))
 				showErrorNotification(m->error_msg);
 
+			// If this object was recreated by undoing its deletion, map from its old UID to its new one, so that further undo steps apply to it.
+			{
+				auto res = restored_ob_create_tokens.find(m->client_token);
+				if(res != restored_ob_create_tokens.end())
+				{
+					if(m->result == Protocol::CreateObjectResult_Success)
+						recreated_ob_uid[res->second] = m->object_uid;
+					restored_ob_create_tokens.erase(res);
+				}
+			}
+
+			// Objects from createObjectsAndSelectThem(): select the object if it has been created already.  Otherwise it is selected when it is created.
+			if(handled_by_tracker && (m->client_token >= select_created_begin_token) && (m->client_token < select_created_end_token))
+			{
+				if(m->result == Protocol::CreateObjectResult_Success)
+				{
+					WorldStateLock lock(world_state->mutex);
+					auto ob_res = world_state->objects.find(m->object_uid);
+					if(ob_res != world_state->objects.end())
+						addCreatedObjectToSelectionIfPending(ob_res.getValue());
+				}
+				else
+					showErrorNotification(m->error_msg); // The tracker leaves reporting refusals to the code that created the object, which has finished by now.
+
+				checkFinishedSelectingCreatedObjects();
+			}
+
 			if(m->result == Protocol::CreateObjectResult_Success)
 			{
 				if(m->client_token == this->last_create_object_token)
@@ -11139,6 +11207,7 @@ std::string GUIClient::getDiagnosticsString(bool do_graphics_diagnostics, bool d
 {
 	std::string msg;
 
+	const WorldObjectRef selected_ob = getSingleSelectedOb();
 	if(selected_ob.nonNull())
 	{
 		msg += std::string("\n----------- Selected object: -----------\n");
@@ -11613,9 +11682,10 @@ void GUIClient::updateVoxelEditMarkers(const MouseCursorState& mouse_cursor_stat
 			{
 				const Vec4f hitpos_ws = origin + dir*results.hit_t;
 
+				const WorldObjectRef selected_ob = getSingleSelectedOb();
 				if(selected_ob.nonNull())
 				{
-					const bool have_edit_permissions = objectModificationAllowedWithMsg(*this->selected_ob, "edit");
+					const bool have_edit_permissions = objectModificationAllowedWithMsg(*selected_ob, "edit");
 					if(have_edit_permissions)
 					{
 						const float current_voxel_w = 1;
@@ -11985,6 +12055,15 @@ void GUIClient::setMaterialFlagsForObject(WorldObject* ob)
 }
 
 
+WorldObjectRef GUIClient::getSingleSelectedOb() const
+{
+	if(selected_obs.size() == 1)
+		return *selected_obs.begin();
+	else
+		return WorldObjectRef();
+}
+
+
 // Create a voxel or generic (mesh) object on server.
 // Convert mesh to bmesh if needed, Generate mesh LODs if needed.
 // Copy files to resource dir if not there already.
@@ -12347,7 +12426,8 @@ void GUIClient::createObjectLoadedFromXML(WorldObjectRef new_world_object, Print
 
 bool GUIClient::selectedObjectIsVoxelOb() const
 {
-	return this->selected_ob.nonNull() && this->selected_ob->object_type == WorldObject::ObjectType_VoxelGroup;
+	const WorldObjectRef selected_ob = getSingleSelectedOb();
+	return selected_ob.nonNull() && selected_ob->object_type == WorldObject::ObjectType_VoxelGroup;
 }
 
 
@@ -12482,6 +12562,13 @@ void GUIClient::thirdPersonCameraToggled(bool enabled)
 }
 
 
+void GUIClient::applyUndoOrRedoObjects(const std::vector<WorldObjectRef>& restored_obs)
+{
+	for(size_t i=0; i<restored_obs.size(); ++i)
+		applyUndoOrRedoObject(restored_obs[i]);
+}
+
+
 void GUIClient::applyUndoOrRedoObject(const WorldObjectRef& restored_ob)
 {
 	if(restored_ob.nonNull())
@@ -12566,9 +12653,9 @@ void GUIClient::applyUndoOrRedoObject(const WorldObjectRef& restored_ob)
 					// Update in Indigo view
 					//ui->indigoView->objectTransformChanged(*in_world_ob);
 
-					// Update object values in editor
-					//ui->objectEditor->setFromObject(*in_world_ob, ui->objectEditor->getSelectedMatIndex(), /*ob in editing user's world=*/connectedToUsersPersonalWorldOrGodUser());
-					ui_interface->setObjectEditorFromOb(*in_world_ob, ui_interface->getSelectedMatIndex(), /*ob in editing user's world=*/connectedToUsersWorldOrGodUser());
+					// Update object values in editor, if the editor is showing this object.
+					if(getSingleSelectedOb() == in_world_ob)
+						ui_interface->setObjectEditorFromOb(*in_world_ob, ui_interface->getSelectedMatIndex(), /*ob in editing user's world=*/connectedToUsersWorldOrGodUser());
 
 					// updateInstancedCopiesOfObject(ob); // TODO: enable + test this
 					in_world_ob->transformChanged();
@@ -12580,9 +12667,10 @@ void GUIClient::applyUndoOrRedoObject(const WorldObjectRef& restored_ob)
 			}
 			else
 			{
-				this->last_restored_ob_uid_in_edit = restored_ob->uid; // Store edit UID, will be used when receiving new object to add entry to recreated_ob_uid map.
+				const uint64 create_token = nextCreateObjectToken();
+				this->restored_ob_create_tokens[create_token] = restored_ob->uid; // Used when the CreateObjectResponse arrives, to add an entry to recreated_ob_uid.
 
-				restored_ob->uid = UID(nextCreateObjectToken()); // UID will be set by the server. Send a token which we will receive back in a CreateObjectResponse msg, allowing us to select the object.
+				restored_ob->uid = UID(create_token); // UID will be set by the server. Send a token which we will receive back in a CreateObjectResponse msg, allowing us to select the object.
 
 				// Object had been deleted.  Re-create it, by sending CreateObject message to server
 				// Note that the recreated object will have a different ID.
@@ -13511,29 +13599,30 @@ void GUIClient::summonCar()
 // Object transform has been edited, e.g. by the object editor.
 void GUIClient::objectTransformEdited()
 {
-	if(this->selected_ob.nonNull())
+	const WorldObjectRef selected_ob = getSingleSelectedOb(); // The object editor is only enabled for a single selected object.
+	if(selected_ob.nonNull())
 	{
 		// Multiple edits using the object editor, in a short timespan, will be merged together,
 		// unless force_new_undo_edit is true (is set when undo or redo is issued).
 		const bool start_new_edit = force_new_undo_edit || (time_since_object_edited.elapsed() > 5.0);
 
 		if(start_new_edit)
-			undo_buffer.startWorldObjectEdit(*this->selected_ob);
+			undo_buffer.startWorldObjectEdit(*selected_ob);
 
-		ui_interface->writeTransformMembersToObject(*this->selected_ob);
+		ui_interface->writeTransformMembersToObject(*selected_ob);
 
-		this->selected_ob->last_modified_time = TimeStamp::currentTime(); // Gets set on server as well, this is just for updating the local display.
-		ui_interface->objectLastModifiedUpdated(*this->selected_ob);
+		selected_ob->last_modified_time = TimeStamp::currentTime(); // Gets set on server as well, this is just for updating the local display.
+		ui_interface->objectLastModifiedUpdated(*selected_ob);
 
 		if(start_new_edit)
-			undo_buffer.finishWorldObjectEdit(*this->selected_ob);
+			undo_buffer.finishWorldObjectEdit(*selected_ob);
 		else
-			undo_buffer.replaceFinishWorldObjectEdit(*this->selected_ob);
+			undo_buffer.replaceFinishWorldObjectEdit(*selected_ob);
 
 		time_since_object_edited.reset();
 		force_new_undo_edit = false;
 
-		Matrix4f new_ob_to_world_matrix = obToWorldMatrix(*this->selected_ob); // Tentative new transform before it is possibly constrained to a parcel.
+		Matrix4f new_ob_to_world_matrix = obToWorldMatrix(*selected_ob); // Tentative new transform before it is possibly constrained to a parcel.
 
 		// NOTE: opengl_ob is null for splat objects, which are drawn by GaussianSplatRenderer rather than as a GLObject.
 		// Everything below other than the two GL transform-update calls applies to them too, so don't gate on it.
@@ -13544,20 +13633,20 @@ void GUIClient::objectTransformEdited()
 			js::Vector<EdgeMarker, 16> edge_markers;
 			Vec3d new_ob_pos;
 			const bool valid = clampObjectPositionToParcelForNewTransform(
-				*this->selected_ob,
-				this->selected_ob->pos,
+				*selected_ob,
+				selected_ob->pos,
 				new_ob_to_world_matrix,
 				edge_markers,
 				new_ob_pos);
 			if(valid)
 			{
 				new_ob_to_world_matrix.setColumn(3, new_ob_pos.toVec4fPoint());
-				selected_ob->setTransformAndHistory(new_ob_pos, this->selected_ob->axis, this->selected_ob->angle);
+				selected_ob->setTransformAndHistory(new_ob_pos, selected_ob->axis, selected_ob->angle);
 
 				// Update spotlight data in opengl engine.
-				if(this->selected_ob->object_type == WorldObject::ObjectType_Spotlight)
+				if(selected_ob->object_type == WorldObject::ObjectType_Spotlight)
 				{
-					/*GLLightRef light = this->selected_ob->opengl_light;
+					/*GLLightRef light = selected_ob->opengl_light;
 					if(light.nonNull())
 					{
 						light->gpu_data.dir = normalise(new_ob_to_world_matrix * Vec4f(0, 0, -1, 0));
@@ -13585,15 +13674,15 @@ void GUIClient::objectTransformEdited()
 
 				Lock lock(this->world_state->mutex);
 
-				if(this->selected_ob->isDynamic() && !isObjectPhysicsOwnedBySelf(*this->selected_ob, world_state->getCurrentGlobalTime()) && !isObjectVehicleBeingDrivenByOther(*this->selected_ob))
+				if(selected_ob->isDynamic() && !isObjectPhysicsOwnedBySelf(*selected_ob, world_state->getCurrentGlobalTime()) && !isObjectVehicleBeingDrivenByOther(*selected_ob))
 				{
 					// conPrint("==Taking ownership of physics object in objectEditedSlot()...==");
-					takePhysicsOwnershipOfObject(*this->selected_ob, world_state->getCurrentGlobalTime());
+					takePhysicsOwnershipOfObject(*selected_ob, world_state->getCurrentGlobalTime());
 				}
 
 				// Mark as from-local-dirty to send an object updated message to the server
-				this->selected_ob->from_local_dirty |= WorldObject::TRANSFORM_DIRTY;
-				this->world_state->dirty_from_local_objects.insert(this->selected_ob);
+				selected_ob->from_local_dirty |= WorldObject::TRANSFORM_DIRTY;
+				this->world_state->dirty_from_local_objects.insert(selected_ob);
 
 				// Update any instanced copies of object
 				//updateInstancedCopiesOfObject(this->selected_ob.ptr());
@@ -13604,10 +13693,10 @@ void GUIClient::objectTransformEdited()
 			}
 		}
 
-		if(this->selected_ob->audio_source.nonNull())
+		if(selected_ob->audio_source.nonNull())
 		{
-			this->selected_ob->audio_source->pos = this->selected_ob->getCentroidWS();
-			this->audio_engine.sourcePositionUpdated(*this->selected_ob->audio_source);
+			selected_ob->audio_source->pos = selected_ob->getCentroidWS();
+			this->audio_engine.sourcePositionUpdated(*selected_ob->audio_source);
 		}
 
 		if(this->terrain_system.nonNull() && ::hasPrefix(selected_ob->content, "biome:"))
@@ -13621,25 +13710,26 @@ void GUIClient::objectTransformEdited()
 void GUIClient::objectEdited()
 {
 	// Update object material(s) with values from editor.
-	if(this->selected_ob.nonNull())
+	WorldObjectRef selected_ob = getSingleSelectedOb();
+	if(selected_ob)
 	{
 		// Multiple edits using the object editor, in a short timespan, will be merged together,
 		// unless force_new_undo_edit is true (is set when undo or redo is issued).
 		const bool start_new_edit = force_new_undo_edit || (time_since_object_edited.elapsed() > 5.0);
 
 		if(start_new_edit)
-			undo_buffer.startWorldObjectEdit(*this->selected_ob);
+			undo_buffer.startWorldObjectEdit(*selected_ob);
 
-		//ui->objectEditor->toObject(*this->selected_ob); // Sets changed_flags on object as well.
-		ui_interface->objectEditorToObject(*this->selected_ob); // Sets changed_flags on object as well.
+		//ui->objectEditor->toObject(*selected_ob); // Sets changed_flags on object as well.
+		ui_interface->objectEditorToObject(*selected_ob); // Sets changed_flags on object as well.
 			
-		this->selected_ob->last_modified_time = TimeStamp::currentTime(); // Gets set on server as well, this is just for updating the local display.
-		ui_interface->objectLastModifiedUpdated(*this->selected_ob);
+		selected_ob->last_modified_time = TimeStamp::currentTime(); // Gets set on server as well, this is just for updating the local display.
+		ui_interface->objectLastModifiedUpdated(*selected_ob);
 
 		if(start_new_edit)
-			undo_buffer.finishWorldObjectEdit(*this->selected_ob);
+			undo_buffer.finishWorldObjectEdit(*selected_ob);
 		else
-			undo_buffer.replaceFinishWorldObjectEdit(*this->selected_ob);
+			undo_buffer.replaceFinishWorldObjectEdit(*selected_ob);
 		
 		time_since_object_edited.reset();
 		force_new_undo_edit = false;
@@ -13647,7 +13737,7 @@ void GUIClient::objectEdited()
 		setMaterialFlagsForObject(selected_ob.ptr());
 
 		if((selected_ob->object_type == WorldObject::ObjectType_VoxelGroup) && 
-			(BitUtils::isBitSet(this->selected_ob->changed_flags, WorldObject::DYNAMIC_CHANGED) || BitUtils::isBitSet(this->selected_ob->changed_flags, WorldObject::PHYSICS_VALUE_CHANGED)))
+			(BitUtils::isBitSet(selected_ob->changed_flags, WorldObject::DYNAMIC_CHANGED) || BitUtils::isBitSet(selected_ob->changed_flags, WorldObject::PHYSICS_VALUE_CHANGED)))
 		{
 			if(vehicle_controllers.find(selected_ob.ptr()) != vehicle_controllers.end()) // If there is a vehicle controller for selected_ob:
 			{
@@ -13699,16 +13789,16 @@ void GUIClient::objectEdited()
 
 				physics_world->addObject(selected_ob->physics_object);
 
-				BitUtils::zeroBit(this->selected_ob->changed_flags, WorldObject::DYNAMIC_CHANGED);
-				BitUtils::zeroBit(this->selected_ob->changed_flags, WorldObject::PHYSICS_VALUE_CHANGED);
+				BitUtils::zeroBit(selected_ob->changed_flags, WorldObject::DYNAMIC_CHANGED);
+				BitUtils::zeroBit(selected_ob->changed_flags, WorldObject::PHYSICS_VALUE_CHANGED);
 			}
 		}
 
-		if(BitUtils::isBitSet(this->selected_ob->changed_flags, WorldObject::SCRIPT_CHANGED))
+		if(BitUtils::isBitSet(selected_ob->changed_flags, WorldObject::SCRIPT_CHANGED))
 			checkMakePhysicsObjectKinematicIfScripted(selected_ob.ptr());
 
-		if(BitUtils::isBitSet(this->selected_ob->changed_flags, WorldObject::MODEL_URL_CHANGED) ||
-			(BitUtils::isBitSet(this->selected_ob->changed_flags, WorldObject::DYNAMIC_CHANGED) || BitUtils::isBitSet(this->selected_ob->changed_flags, WorldObject::PHYSICS_VALUE_CHANGED)))
+		if(BitUtils::isBitSet(selected_ob->changed_flags, WorldObject::MODEL_URL_CHANGED) ||
+			(BitUtils::isBitSet(selected_ob->changed_flags, WorldObject::DYNAMIC_CHANGED) || BitUtils::isBitSet(selected_ob->changed_flags, WorldObject::PHYSICS_VALUE_CHANGED)))
 		{
 			if(vehicle_controllers.find(selected_ob.ptr()) != vehicle_controllers.end()) // If there is a vehicle controller for selected_ob:
 			{
@@ -13716,9 +13806,9 @@ void GUIClient::objectEdited()
 			}
 			else
 			{
-				removeAndDeleteGLAndPhysicsObjectsForOb(*this->selected_ob); // Remove old opengl and physics objects
+				removeAndDeleteGLAndPhysicsObjectsForOb(*selected_ob); // Remove old opengl and physics objects
 
-				const bool URL_is_local_path = FileUtils::fileExists(this->selected_ob->model_url);
+				const bool URL_is_local_path = FileUtils::fileExists(selected_ob->model_url);
 
 				// Load the model at the object's minimum (= highest detail) LOD level, since the loaded mesh is used to rebuild the physics shape,
 				// and (if the model URL changed) to compute the object space AABB.
@@ -13726,10 +13816,10 @@ void GUIClient::objectEdited()
 				// describes the old mesh at this point (it's updated for the new mesh below).
 				const WorldObject::GetLODModelURLOptions url_options(/*get_optimised_mesh=*/this->server_has_optimised_meshes, this->server_opt_mesh_version);
 
-				const URLString base_lod_mesh_URL = WorldObject::getLODModelURLForLevel(this->selected_ob->model_url,
-					/*model min LOD level=*/this->selected_ob->minModelLODLevel(), /*model LOD level=*/this->selected_ob->minModelLODLevel(), url_options);
+				const URLString base_lod_mesh_URL = WorldObject::getLODModelURLForLevel(selected_ob->model_url,
+					/*model min LOD level=*/selected_ob->minModelLODLevel(), /*model LOD level=*/selected_ob->minModelLODLevel(), url_options);
 
-				const std::string local_abs_mesh_path = URL_is_local_path ? toStdString(this->selected_ob->model_url) : resource_manager->pathForURL(base_lod_mesh_URL);
+				const std::string local_abs_mesh_path = URL_is_local_path ? toStdString(selected_ob->model_url) : resource_manager->pathForURL(base_lod_mesh_URL);
 
 				ModelLoading::MakeGLObjectResults results;
 				ModelLoading::makeGLObjectForModelFile(*opengl_engine, *opengl_engine->vert_buf_allocator, worker_allocator.ptr(), local_abs_mesh_path,
@@ -13737,14 +13827,14 @@ void GUIClient::objectEdited()
 					results
 				);
 			
-				this->selected_ob->opengl_engine_ob = results.gl_ob;
-				this->selected_ob->opengl_engine_ob->ob_to_world_matrix = obToWorldMatrix(*this->selected_ob);
+				selected_ob->opengl_engine_ob = results.gl_ob;
+				selected_ob->opengl_engine_ob->ob_to_world_matrix = obToWorldMatrix(*selected_ob);
 
-				opengl_engine->addObject(this->selected_ob->opengl_engine_ob);
+				opengl_engine->addObject(selected_ob->opengl_engine_ob);
 
-				opengl_engine->selectObject(this->selected_ob->opengl_engine_ob);
+				opengl_engine->selectObject(selected_ob->opengl_engine_ob);
 
-				if(BitUtils::isBitSet(this->selected_ob->changed_flags, WorldObject::MODEL_URL_CHANGED))
+				if(BitUtils::isBitSet(selected_ob->changed_flags, WorldObject::MODEL_URL_CHANGED))
 				{
 					if(URL_is_local_path)
 					{
@@ -13766,23 +13856,23 @@ void GUIClient::objectEdited()
 						// Compute hash over model
 						const uint64 model_hash = FileChecksum::fileChecksum(bmesh_disk_path);
 
-						const std::string original_filename = FileUtils::getFilename(toStdString(this->selected_ob->model_url)); // Use the original filename, not 'temp.bmesh'.
+						const std::string original_filename = FileUtils::getFilename(toStdString(selected_ob->model_url)); // Use the original filename, not 'temp.bmesh'.
 						const URLString mesh_URL = ResourceManager::URLForNameAndExtensionAndHash(original_filename, ::getExtension(bmesh_disk_path), model_hash); // Make a URL like "projectdog_png_5624080605163579508.png"
 
 						// Copy model to local resources dir if not already there.  UploadResourceThread will read from here.
 						if(!this->resource_manager->isFileForURLPresent(mesh_URL))
 							this->resource_manager->copyLocalFileToResourceDir(bmesh_disk_path, mesh_URL);
 
-						this->selected_ob->model_url = mesh_URL;
+						selected_ob->model_url = mesh_URL;
 					}
 
-					this->selected_ob->max_model_lod_level = (results.batched_mesh->numVerts() <= 4 * 6) ? 0 : 2; // If this is a very small model (e.g. a cuboid), don't generate LOD versions of it.
-					this->selected_ob->setAABBOS(results.batched_mesh->aabb_os);
-					BitUtils::setOrZeroBit(this->selected_ob->flags, WorldObject::MIN_MODEL_LOD_LEVEL_IS_NEGATIVE_1, (results.batched_mesh->numIndices()/3) > WorldObject::MIN_MODEL_LOD_LEVEL_NEG_1_TRI_THRESHOLD);
+					selected_ob->max_model_lod_level = (results.batched_mesh->numVerts() <= 4 * 6) ? 0 : 2; // If this is a very small model (e.g. a cuboid), don't generate LOD versions of it.
+					selected_ob->setAABBOS(results.batched_mesh->aabb_os);
+					BitUtils::setOrZeroBit(selected_ob->flags, WorldObject::MIN_MODEL_LOD_LEVEL_IS_NEGATIVE_1, (results.batched_mesh->numIndices()/3) > WorldObject::MIN_MODEL_LOD_LEVEL_NEG_1_TRI_THRESHOLD);
 				}
 				else
 				{
-//						assert(BitUtils::isBitSet(this->selected_ob->changed_flags, WorldObject::DYNAMIC_CHANGED));
+//						assert(BitUtils::isBitSet(selected_ob->changed_flags, WorldObject::DYNAMIC_CHANGED));
 				}
 
 
@@ -13819,9 +13909,9 @@ void GUIClient::objectEdited()
 				physics_world->addObject(selected_ob->physics_object);
 
 
-				BitUtils::zeroBit(this->selected_ob->changed_flags, WorldObject::MODEL_URL_CHANGED);
-				BitUtils::zeroBit(this->selected_ob->changed_flags, WorldObject::DYNAMIC_CHANGED);
-				BitUtils::zeroBit(this->selected_ob->changed_flags, WorldObject::PHYSICS_VALUE_CHANGED);
+				BitUtils::zeroBit(selected_ob->changed_flags, WorldObject::MODEL_URL_CHANGED);
+				BitUtils::zeroBit(selected_ob->changed_flags, WorldObject::DYNAMIC_CHANGED);
+				BitUtils::zeroBit(selected_ob->changed_flags, WorldObject::PHYSICS_VALUE_CHANGED);
 			}
 		}
 
@@ -13833,7 +13923,7 @@ void GUIClient::objectEdited()
 		options.include_lightmaps = this->use_lightmaps;
 		options.get_optimised_mesh = false;//this->server_has_optimised_meshes;
 		DependencyURLVector URLs;
-		this->selected_ob->appendDependencyURLsBaseLevel(options, URLs);
+		selected_ob->appendDependencyURLsBaseLevel(options, URLs);
 
 		for(size_t i=0; i<URLs.size(); ++i)
 		{
@@ -13849,7 +13939,7 @@ void GUIClient::objectEdited()
 		
 
 
-		this->selected_ob->convertLocalPathsToURLS(*this->resource_manager);
+		selected_ob->convertLocalPathsToURLS(*this->resource_manager);
 
 		//if(!task_manager)
 		//	task_manager = new glare::TaskManager("GUIClient general task manager", myClamp<size_t>(PlatformUtils::getNumLogicalProcessors() / 2, 1, 8)); // Currently just used for LODGeneration::generateLODTexturesForMaterialsIfNotPresent().
@@ -13858,16 +13948,16 @@ void GUIClient::objectEdited()
 		// Note that server will also generate LOD textures, however the client may want to display a particular LOD texture immediately, so generate on the client as well.
 		//TEMP LODGeneration::generateLODTexturesForMaterialsIfNotPresent(selected_ob->materials, *resource_manager, *task_manager);
 
-		const int ob_lod_level = this->selected_ob->getLODLevel(cam_controller.getPosition());
+		const int ob_lod_level = selected_ob->getLODLevel(cam_controller.getPosition());
 		const float max_dist_for_ob_lod_level = selected_ob->getMaxDistForLODLevel(ob_lod_level);
 
-		startLoadingTexturesForObject(*this->selected_ob, ob_lod_level, max_dist_for_ob_lod_level, max_dist_for_ob_lod_level/*TEMP*/);
+		startLoadingTexturesForObject(*selected_ob, ob_lod_level, max_dist_for_ob_lod_level, max_dist_for_ob_lod_level/*TEMP*/);
 
-		startDownloadingResourcesForObject(this->selected_ob.ptr(), ob_lod_level);
+		startDownloadingResourcesForObject(selected_ob.ptr(), ob_lod_level);
 
 		//if(selected_ob->model_url.empty())// || resource_manager->isFileForURLPresent(selected_ob->model_url))
 		{
-			Matrix4f new_ob_to_world_matrix = obToWorldMatrix(*this->selected_ob);
+			Matrix4f new_ob_to_world_matrix = obToWorldMatrix(*selected_ob);
 
 			// NOTE: opengl_ob is null for splat objects, which are drawn by GaussianSplatRenderer rather than as a GLObject.
 			// Everything below other than the GL transform-update calls applies to them too, so don't gate on it.
@@ -13876,30 +13966,30 @@ void GUIClient::objectEdited()
 				js::Vector<EdgeMarker, 16> edge_markers;
 				Vec3d new_ob_pos;
 				const bool valid = clampObjectPositionToParcelForNewTransform(
-					*this->selected_ob,
-					this->selected_ob->pos,
+					*selected_ob,
+					selected_ob->pos,
 					new_ob_to_world_matrix,
 					edge_markers,
 					new_ob_pos);
 				if(valid)
 				{
 					new_ob_to_world_matrix.setColumn(3, new_ob_pos.toVec4fPoint());
-					selected_ob->setTransformAndHistory(new_ob_pos, this->selected_ob->axis, this->selected_ob->angle);
+					selected_ob->setTransformAndHistory(new_ob_pos, selected_ob->axis, selected_ob->angle);
 
 					// Update in opengl engine.
-					if(this->selected_ob->object_type == WorldObject::ObjectType_Generic || this->selected_ob->object_type == WorldObject::ObjectType_VoxelGroup)
+					if(selected_ob->object_type == WorldObject::ObjectType_Generic || selected_ob->object_type == WorldObject::ObjectType_VoxelGroup)
 					{
 						// Update materials
 						if(opengl_ob)
 						{
 							if(!opengl_ob->materials.empty())
 							{
-								opengl_ob->materials.resize(myMax(opengl_ob->materials.size(), this->selected_ob->materials.size()));
+								opengl_ob->materials.resize(myMax(opengl_ob->materials.size(), selected_ob->materials.size()));
 
 								glare::ArenaFrame frame(arena_allocator);
 
-								for(size_t i=0; i<myMin(opengl_ob->materials.size(), this->selected_ob->materials.size()); ++i)
-									ModelLoading::setGLMaterialFromWorldMaterial(*this->selected_ob->materials[i], ob_lod_level, this->selected_ob->lightmap_url, /*tex_format_prefs=*/this->tex_format_prefs, *this->resource_manager, &arena_allocator,
+								for(size_t i=0; i<myMin(opengl_ob->materials.size(), selected_ob->materials.size()); ++i)
+									ModelLoading::setGLMaterialFromWorldMaterial(*selected_ob->materials[i], ob_lod_level, selected_ob->lightmap_url, /*tex_format_prefs=*/this->tex_format_prefs, *this->resource_manager, &arena_allocator,
 										opengl_ob->materials[i]
 									);
 
@@ -13909,7 +13999,7 @@ void GUIClient::objectEdited()
 
 						opengl_engine->objectMaterialsUpdated(*opengl_ob);
 					}
-					else if(this->selected_ob->object_type == WorldObject::ObjectType_Hypercard)
+					else if(selected_ob->object_type == WorldObject::ObjectType_Hypercard)
 					{
 						if(BitUtils::isBitSet(selected_ob->changed_flags, WorldObject::CONTENT_CHANGED))
 						{
@@ -13943,7 +14033,7 @@ void GUIClient::objectEdited()
 									task->texture_loaded_msg_allocator = texture_loaded_msg_allocator;
 									task->upload_thread = opengl_upload_thread;
 									const LoadItemQueueKey queue_key(URLString(tex_key), LoadItemQueueKey::Type_Texture);
-									load_item_queue.enqueueItem(queue_key, *this->selected_ob, task, /*max task dist=*/200.f);
+									load_item_queue.enqueueItem(queue_key, *selected_ob, task, /*max task dist=*/200.f);
 								}
 
 								loading_texture_key_to_hypercard_UID_map[tex_key].insert(selected_ob->uid);
@@ -13955,7 +14045,7 @@ void GUIClient::objectEdited()
 							selected_ob->opengl_engine_ob = opengl_ob;
 						}
 					}
-					else if(this->selected_ob->object_type == WorldObject::ObjectType_Text)
+					else if(selected_ob->object_type == WorldObject::ObjectType_Text)
 					{
 						// Re-create opengl and physics objects
 						recreateTextGraphicsAndPhysicsObs(selected_ob.ptr());
@@ -13966,9 +14056,9 @@ void GUIClient::objectEdited()
 
 						opengl_engine->selectObject(/*new_opengl_ob*/selected_ob->opengl_engine_ob);
 					}
-					else if(this->selected_ob->object_type == WorldObject::ObjectType_Spotlight)
+					else if(selected_ob->object_type == WorldObject::ObjectType_Spotlight)
 					{
-						updateSpotlightGraphicsEngineData(new_ob_to_world_matrix, this->selected_ob.ptr());
+						updateSpotlightGraphicsEngineData(new_ob_to_world_matrix, selected_ob.ptr());
 					}
 
 					// Update transform of OpenGL object
@@ -13995,25 +14085,25 @@ void GUIClient::objectEdited()
 
 					Lock lock(this->world_state->mutex);
 
-					if(this->selected_ob->isDynamic() && !isObjectPhysicsOwnedBySelf(*this->selected_ob, world_state->getCurrentGlobalTime()) && !isObjectVehicleBeingDrivenByOther(*this->selected_ob))
+					if(selected_ob->isDynamic() && !isObjectPhysicsOwnedBySelf(*selected_ob, world_state->getCurrentGlobalTime()) && !isObjectVehicleBeingDrivenByOther(*selected_ob))
 					{
 						// conPrint("==Taking ownership of physics object in objectEditedSlot()...==");
-						takePhysicsOwnershipOfObject(*this->selected_ob, world_state->getCurrentGlobalTime());
+						takePhysicsOwnershipOfObject(*selected_ob, world_state->getCurrentGlobalTime());
 					}
 
 
 					// Mark as from-local-dirty to send an object updated message to the server
-					this->selected_ob->from_local_dirty |= WorldObject::OTHER_DIRTY;
-					this->world_state->dirty_from_local_objects.insert(this->selected_ob);
+					selected_ob->from_local_dirty |= WorldObject::OTHER_DIRTY;
+					this->world_state->dirty_from_local_objects.insert(selected_ob);
 
 
-					//this->selected_ob->flags |= WorldObject::LIGHTMAP_NEEDS_COMPUTING_FLAG;
-					//objs_with_lightmap_rebuild_needed.insert(this->selected_ob);
+					//selected_ob->flags |= WorldObject::LIGHTMAP_NEEDS_COMPUTING_FLAG;
+					//objs_with_lightmap_rebuild_needed.insert(selected_ob);
 					//lightmap_flag_timer->start(/*msec=*/2000); // Trigger sending update-lightmap update flag message later.
 
 
 					// Update any instanced copies of object
-					//updateInstancedCopiesOfObject(this->selected_ob.ptr());
+					//updateInstancedCopiesOfObject(selected_ob.ptr());
 				}
 				else // Else if new transform is not valid
 				{
@@ -14024,8 +14114,8 @@ void GUIClient::objectEdited()
 
 		if(BitUtils::isBitSet(selected_ob->changed_flags, WorldObject::AUDIO_SOURCE_URL_CHANGED))
 		{
-			this->audio_obs.insert(this->selected_ob);
-			loadAudioForObject(this->selected_ob.getPointer(), /*loaded buffer=*/nullptr);
+			this->audio_obs.insert(selected_ob);
+			loadAudioForObject(selected_ob.getPointer(), /*loaded buffer=*/nullptr);
 		}
 
 		if(BitUtils::isBitSet(selected_ob->changed_flags, WorldObject::SCRIPT_CHANGED))
@@ -14034,17 +14124,17 @@ void GUIClient::objectEdited()
 		if(selected_ob->browser_vid_player.nonNull())
 			selected_ob->browser_vid_player->videoURLMayHaveChanged(this, opengl_engine.ptr(), selected_ob.ptr());
 
-		if(this->selected_ob->audio_source.nonNull())
+		if(selected_ob->audio_source.nonNull())
 		{
-			this->selected_ob->audio_source->pos = this->selected_ob->getCentroidWS();
-			this->audio_engine.sourcePositionUpdated(*this->selected_ob->audio_source);
+			selected_ob->audio_source->pos = selected_ob->getCentroidWS();
+			this->audio_engine.sourcePositionUpdated(*selected_ob->audio_source);
 
-			this->selected_ob->audio_source->volume = this->selected_ob->audio_volume;
-			this->audio_engine.sourceVolumeUpdated(*this->selected_ob->audio_source);
+			selected_ob->audio_source->volume = selected_ob->audio_volume;
+			this->audio_engine.sourceVolumeUpdated(*selected_ob->audio_source);
 		}
 
 		// Pass any new particle params and position to the particle emitter, for particle emitter objects.
-		updateParticleEmitterForObject(*this->selected_ob);
+		updateParticleEmitterForObject(*selected_ob);
 
 		if(this->terrain_system.nonNull() && ::hasPrefix(selected_ob->content, "biome:"))
 			this->terrain_system->invalidateVegetationMap(selected_ob->getAABBWS());
@@ -14314,13 +14404,16 @@ void GUIClient::posAndRot3DControlsToggled(bool enabled)
 {
 	if(enabled)
 	{
-		if(selected_ob)
+		if(selected_obs.nonEmpty())
 		{
-			const bool have_edit_permissions = objectModificationAllowed(*this->selected_ob);
+			bool have_edit_permissions = true;
+			for(auto it = selected_obs.begin(); it != selected_obs.end(); ++it)
+				if(!objectModificationAllowed(**it))
+					have_edit_permissions = false;
 
-			// Add an object placement beam
+			// Add the transform gizmo, at the selection pivot.
 			if(have_edit_permissions)
-				transform_gizmo = new TransformGizmo(opengl_engine.ptr(), this->selected_ob->pos.toVec4fPoint());
+				transform_gizmo = new TransformGizmo(opengl_engine.ptr(), getSelectionPivotWS());
 		}
 	}
 	else
@@ -14672,7 +14765,7 @@ void GUIClient::disconnectFromServerAndClearAllObjects() // Remove any WorldObje
 // Remove all particles, decals, deselect all objects etc.
 void GUIClient::clearAllObjects()
 {
-	deselectObject();
+	deselectAllObjects();
 
 	// The precipitation emitter belongs to the world being left.  It's re-added when the next world's settings are received, if they enable precipitation.
 	removePrecipitationEmitter();
@@ -14771,7 +14864,7 @@ void GUIClient::clearAllObjects()
 	obs_with_scripts.clear();
 	obs_with_diagnostic_vis.clear();
 
-	selected_ob = NULL;
+	selected_obs.clear();
 	selected_parcel = NULL;
 
 	scripted_ob_proximity_checker.clear();
@@ -15257,29 +15350,28 @@ struct GUIClientGizmoDelegate : public GizmoDelegateInterface
 {
 	GUIClientGizmoDelegate(GUIClient* c) : client(c) {}
 
+	// desired_new_ob_pos is the desired new position of the gizmo, which is at the selection pivot.
 	void onTranslationDrag(const Vec4f& total_translation, const Vec4f& desired_new_ob_pos) override
 	{
-		if(client->selected_ob)
-			client->tryToMoveObject(client->selected_ob, desired_new_ob_pos);
+		if(client->selected_obs.nonEmpty())
+			client->tryToMoveSelectedObjects(desired_new_ob_pos - client->getSelectionPivotWS());
 	}
 
 	void onRotationDrag(const Vec4f& axis, float total_angle_change, float delta_angle) override
 	{
-		if(client->selected_ob)
-			client->rotateObject(client->selected_ob, axis, delta_angle);
+		client->rotateSelectedObjects(axis, delta_angle);
 	}
 
+	// Record the whole drag, of all the selected objects, as a single undo step.
 	void onGrabStart(bool /*is_rotation*/) override
 	{
 		client->ui_interface->setCamRotationOnMouseDragEnabled(false);
-		if(client->selected_ob)
-			client->undo_buffer.startWorldObjectEdit(*client->selected_ob);
+		client->undo_buffer.startWorldObjectsEdit(client->selected_obs);
 	}
 
 	void onGrabEnd() override
 	{
-		if(client->selected_ob)
-			client->undo_buffer.finishWorldObjectEdit(*client->selected_ob);
+		client->undo_buffer.finishWorldObjectsEdit(client->selected_obs);
 	}
 
 	GUIClient* client;
@@ -15354,7 +15446,7 @@ void GUIClient::mousePressed(MouseEvent& e)
 
 	// NOTE: don't require a non-null opengl_engine_ob - splat objects don't have one, but their transform gizmo still needs
 	// to respond to being grabbed.
-	if(this->selected_ob.nonNull())
+	if(selected_obs.nonEmpty())
 	{
 		// Don't try and grab an axis etc.. when we are clicking on a voxel group to add/remove voxels.
 		//bool mouse_trace_hit_selected_ob = false;
@@ -15367,14 +15459,11 @@ void GUIClient::mousePressed(MouseEvent& e)
 		//		static_cast<WorldObject*>(results.hit_object->userdata) == this->selected_ob.ptr(); // and it was the selected ob
 		//}
 
-		const bool have_edit_permissions = objectModificationAllowed(*this->selected_ob);
-
 		//if(!mouse_trace_hit_selected_ob)
-		if(have_edit_permissions && transform_gizmo) // The axis arrows and rotation arcs are only visible if we have object modification permissions.
+		if(transform_gizmo) // The axis arrows and rotation arcs only exist if we can modify all the selected objects, see selectionChanged().
 		{
 			GUIClientGizmoDelegate delegate(this);
-			const Vec4f ob_pos = this->selected_ob->pos.toVec4fPoint();
-			transform_gizmo->mousePressed(Vec2f((float)e.cursor_pos.x, (float)e.cursor_pos.y), ob_pos, &delegate);
+			transform_gizmo->mousePressed(Vec2f((float)e.cursor_pos.x, (float)e.cursor_pos.y), getSelectionPivotWS(), &delegate);
 		}
 	}
 
@@ -15391,7 +15480,12 @@ void GUIClient::mousePressed(MouseEvent& e)
 			Vec2f pixel_coords;
 			/*const bool visible = */getPixelForPoint(hitpos_ws, pixel_coords);
 
-			if(selected_ob.nonNull())
+			WorldObjectRef selected_ob = getSingleSelectedOb();
+
+			// Only edit voxels when clicking on the selected voxel object itself, not when ctrl/alt-clicking another object nearby.
+			const bool hit_selected_ob = results.hit_object->userdata && (results.hit_object->userdata_type == 0) && (static_cast<WorldObject*>(results.hit_object->userdata) == selected_ob.ptr());
+
+			if(selected_ob.nonNull() && hit_selected_ob)
 			{
 				selected_ob->decompressVoxels(); // Make sure voxels are decompressed for this object.
 
@@ -15422,9 +15516,9 @@ void GUIClient::mousePressed(MouseEvent& e)
 								Vec3<int> voxel_indices((int)floor(point_os_voxel_space[0]), (int)floor(point_os_voxel_space[1]), (int)floor(point_os_voxel_space[2]));
 
 								// Add the voxel!
-								this->selected_ob->getDecompressedVoxels().push_back(Voxel());
-								this->selected_ob->getDecompressedVoxels().back().pos = voxel_indices;
-								this->selected_ob->getDecompressedVoxels().back().mat_index = ui_interface->getSelectedMatIndex();
+								selected_ob->getDecompressedVoxels().push_back(Voxel());
+								selected_ob->getDecompressedVoxels().back().pos = voxel_indices;
+								selected_ob->getDecompressedVoxels().back().mat_index = ui_interface->getSelectedMatIndex();
 
 								voxels_changed = true;
 
@@ -15437,7 +15531,7 @@ void GUIClient::mousePressed(MouseEvent& e)
 						}
 						if(BitUtils::isBitSet(e.modifiers, (uint32)Modifiers::Alt))
 						{
-							if(this->selected_ob->getDecompressedVoxels().size() > 1)
+							if(selected_ob->getDecompressedVoxels().size() > 1)
 							{
 								undo_buffer.startWorldObjectEdit(*selected_ob);
 
@@ -15448,10 +15542,10 @@ void GUIClient::mousePressed(MouseEvent& e)
 								Vec3<int> voxel_indices((int)floor(point_os_voxel_space[0]), (int)floor(point_os_voxel_space[1]), (int)floor(point_os_voxel_space[2]));
 
 								// Remove the voxel, if present
-								for(size_t z=0; z<this->selected_ob->getDecompressedVoxels().size(); ++z)
+								for(size_t z=0; z<selected_ob->getDecompressedVoxels().size(); ++z)
 								{
-									if(this->selected_ob->getDecompressedVoxels()[z].pos == voxel_indices)
-										this->selected_ob->getDecompressedVoxels().erase(this->selected_ob->getDecompressedVoxels().begin() + z);
+									if(selected_ob->getDecompressedVoxels()[z].pos == voxel_indices)
+										selected_ob->getDecompressedVoxels().erase(selected_ob->getDecompressedVoxels().begin() + z);
 								}
 
 								voxels_changed = true;
@@ -15466,7 +15560,7 @@ void GUIClient::mousePressed(MouseEvent& e)
 
 						if(voxels_changed)
 						{
-							updateObjectModelForChangedDecompressedVoxels(this->selected_ob);
+							updateObjectModelForChangedDecompressedVoxels(selected_ob);
 						}
 					}
 				}
@@ -15591,7 +15685,7 @@ void GUIClient::updateObjectModelForChangedDecompressedVoxels(WorldObjectRef& ob
 		for(size_t i=0; i<ob->materials.size(); ++i)
 			mat_transparent[i] = ob->materials[i]->opacity.val < 1.f;
 
-		const PhysicsObject::ShapeType shape_type = getShapeTypeWantedForOb(*selected_ob);
+		const PhysicsObject::ShapeType shape_type = getShapeTypeWantedForOb(*ob);
 
 		// Add updated model!
 		PhysicsShape physics_shape;
@@ -15655,11 +15749,11 @@ void GUIClient::updateObjectModelForChangedDecompressedVoxels(WorldObjectRef& ob
 }
 
 
-void GUIClient::pickUpSelectedObject()
+void GUIClient::pickUpSelectedObjects()
 {
-	if(selected_ob.nonNull())
+	if(selected_obs.nonEmpty())
 	{
-		const bool have_edit_permissions = objectModificationAllowedWithMsg(*this->selected_ob, "move");
+		const bool have_edit_permissions = allSelectedObjectsModifiable("move");
 		if(have_edit_permissions)
 		{
 			// Get selection_vec_cs
@@ -15668,25 +15762,26 @@ void GUIClient::pickUpSelectedObject()
 			const Vec4f right = cam_controller.getRightVec().toVec4fVector();
 			const Vec4f up = cam_controller.getUpVec().toVec4fVector();
 
-			const Vec4f selection_point_ws = obToWorldMatrix(*this->selected_ob) * this->selection_point_os;
-
 			const Vec4f selection_vec_ws = selection_point_ws - origin;
 			this->selection_vec_cs = Vec4f(dot(selection_vec_ws, right), dot(selection_vec_ws, forwards), dot(selection_vec_ws, up), 0.f);
 
 			opengl_engine->setSelectionOutlineColour(PICKED_UP_OUTLINE_COLOUR);
 
-			// Send UserSelectedObject message to server
-			MessageUtils::initPacket(scratch_packet, Protocol::UserSelectedObject);
-			writeToStream(selected_ob->uid, scratch_packet);
-			enqueueMessageToSend(*this->client_thread, scratch_packet);
+			// Send UserSelectedObject messages to server
+			for(auto it = selected_obs.begin(); it != selected_obs.end(); ++it)
+			{
+				MessageUtils::initPacket(scratch_packet, Protocol::UserSelectedObject);
+				writeToStream((*it)->uid, scratch_packet);
+				enqueueMessageToSend(*this->client_thread, scratch_packet);
+			}
 
-			showInfoNotification("Picked up object.");
+			showInfoNotification((selected_obs.size() == 1) ? "Picked up object." : "Picked up objects.");
 
 			ui_interface->objectEditorObjectPickedUp();
 
 			selected_ob_picked_up = true;
 
-			undo_buffer.startWorldObjectEdit(*selected_ob);
+			undo_buffer.startWorldObjectsEdit(selected_obs);
 
 			// Play pick up sound, in the direction of the selection point
 			const Vec4f to_pickup_point = normalise(selection_point_ws - origin);
@@ -15696,30 +15791,33 @@ void GUIClient::pickUpSelectedObject()
 }
 
 
-void GUIClient::dropSelectedObject()
+void GUIClient::dropSelectedObjects()
 {
-	if(selected_ob.nonNull() && selected_ob_picked_up)
+	if(selected_obs.nonEmpty() && selected_ob_picked_up)
 	{
-		// Send UserDeselectedObject message to server
-		MessageUtils::initPacket(scratch_packet, Protocol::UserDeselectedObject);
-		writeToStream(selected_ob->uid, scratch_packet);
-
+		// Send UserDeselectedObject messages to server
 		if(client_thread.nonNull())
-			enqueueMessageToSend(*this->client_thread, scratch_packet);
+		{
+			for(auto it = selected_obs.begin(); it != selected_obs.end(); ++it)
+			{
+				MessageUtils::initPacket(scratch_packet, Protocol::UserDeselectedObject);
+				writeToStream((*it)->uid, scratch_packet);
+				enqueueMessageToSend(*this->client_thread, scratch_packet);
+			}
+		}
 
 		opengl_engine->setSelectionOutlineColour(DEFAULT_OUTLINE_COLOUR);
 
-		showInfoNotification("Dropped object.");
+		showInfoNotification((selected_obs.size() == 1) ? "Dropped object." : "Dropped objects.");
 
 		ui_interface->objectEditorObjectDropped();
 
 		selected_ob_picked_up = false;
 
-		undo_buffer.finishWorldObjectEdit(*selected_ob);
+		undo_buffer.finishWorldObjectsEdit(selected_obs);
 
 		// Play drop item sound, in the direction of the selection point.
 		const Vec4f campos = this->cam_controller.getPosition().toVec4fPoint();
-		const Vec4f selection_point_ws = obToWorldMatrix(*this->selected_ob) * this->selection_point_os;
 		const Vec4f to_pickup_point = normalise(selection_point_ws - campos);
 
 		audio_engine.playOneShotSound(base_dir_path + "/resources/sounds/deselect_mono.wav", campos + to_pickup_point * 0.4f);
@@ -15736,24 +15834,30 @@ void GUIClient::doObjectSelectionTraceForMouseEvent(MouseEvent& e)
 	RayTraceResult results;
 	this->physics_world->traceRay(origin, dir, /*max_t=*/1.0e5f, /*ignore body id=*/JPH::BodyID(), results);
 
+	const bool shift_down = BitUtils::isBitSet(e.modifiers, (uint32)Modifiers::Shift);
+
 	if(results.hit_object)
 	{
 		// Debugging: Add an object at the hit point
 		//this->glWidget->addObject(glWidget->opengl_engine->makeAABBObject(this->selection_point_ws - Vec4f(0.03f, 0.03f, 0.03f, 0.f), this->selection_point_ws + Vec4f(0.03f, 0.03f, 0.03f, 0.f), Colour4f(0.6f, 0.6f, 0.2f, 1.f)));
 
-		// Deselect any currently selected object
-		if(this->selected_ob.nonNull())
-			deselectObject();
+		const bool hit_world_ob = results.hit_object->userdata && (results.hit_object->userdata_type == 0);
 
 		if(this->selected_parcel.nonNull())
 			deselectParcel();
 
-		if(results.hit_object->userdata && results.hit_object->userdata_type == 0) // If we hit an object:
+		if(hit_world_ob && shift_down) // If the user shift+double-clicked on an object, add it to or remove it from the selection:
+		{
+			toggleObjectSelected(static_cast<WorldObject*>(results.hit_object->userdata), results.hit_mat_index);
+		}
+		else if(hit_world_ob) // Else if we hit an object:
 		{
 			selectObject(static_cast<WorldObject*>(results.hit_object->userdata), results.hit_mat_index);
 		}
 		else if(results.hit_object->userdata && results.hit_object->userdata_type == 1) // Else if we hit a parcel:
 		{
+			deselectAllObjects();
+
 			this->selected_parcel = static_cast<Parcel*>(results.hit_object->userdata);
 
 			opengl_engine->selectObject(selected_parcel->opengl_engine_ob);
@@ -15767,27 +15871,29 @@ void GUIClient::doObjectSelectionTraceForMouseEvent(MouseEvent& e)
 		}
 		else if(results.hit_object->userdata && results.hit_object->userdata_type == 2) // If we hit an instance:
 		{
+			deselectAllObjects();
 			//InstanceInfo* instance = static_cast<InstanceInfo*>(results.hit_object->userdata);
 			//selectObject(instance->prototype_object, results.hit_mat_index); // Select the original prototype object that the hit object is an instance of.
 		}
 		else // Else if the trace didn't hit anything:
 		{
+			deselectAllObjects();
 			ui_interface->setObjectEditorEnabled(false);
 		}
 
-		const Vec4f selection_point_ws = origin + dir*results.hit_t;
-
-		// Store the object-space selection point.  This will be used for moving the object.
-		// Note: we set this after the selectObject() call above, which sets selection_point_os to (0,0,0).
-		this->selection_point_os = results.hit_object->getWorldToObMatrix() * selection_point_ws;
+		// If the hit object is now selected, store the hit point.  This will be used for picking up the selection.
+		// Note: we set this after the selectObject() call above, which sets selection_point_ws to the object position.
+		if(hit_world_ob && static_cast<WorldObject*>(results.hit_object->userdata)->is_selected)
+			this->selection_point_ws = origin + dir*results.hit_t;
 
 		// Add gl object to show selection position:
 		// opengl_engine->addObject(opengl_engine->makeAABBObject(selection_point_ws - Vec4f(0.05, 0.05, 0.05, 0), selection_point_ws + Vec4f(0.05, 0.05, 0.05, 0), Colour4f(0,0,1,1)));
 	}
 	else
 	{
-		// Deselect any currently selected object
-		deselectObject();
+		// Deselect any currently selected objects, unless shift is held, which only adds to or removes from the selection.
+		if(!shift_down)
+			deselectAllObjects();
 		deselectParcel();
 	}
 }
@@ -15837,7 +15943,7 @@ void GUIClient::updateInfoUIForMousePosition(const Vec2i& cursor_pos, const Vec2
 					if(!ob->target_url.empty() && !ob->isGearItem() && (ob->web_view_data.isNull() && ob->browser_vid_player.isNull())) // If the object has a target URL (and is not a web-view and not a video object):
 					{
 						// If the mouse-overed ob is currently selected, and is editable, don't show the hyperlink, because 'E' is the key to pick up the object.
-						const bool selected_editable_ob = (selected_ob.ptr() == ob) && objectModificationAllowed(*ob);
+						const bool selected_editable_ob = ob->is_selected && objectModificationAllowed(*ob);
 
 						if(!selected_editable_ob)
 						{
@@ -15917,7 +16023,7 @@ void GUIClient::updateInfoUIForMousePosition(const Vec2i& cursor_pos, const Vec2
 						// Remove outline around any previously mouse-overed object (unless it is the main selected ob)
 						if(this->mouseover_selected_gl_ob.nonNull())
 						{
-							if(ob != this->selected_ob.ptr()) 
+							if(!ob->is_selected)
 								opengl_engine->deselectObject(this->mouseover_selected_gl_ob);
 							this->mouseover_selected_gl_ob = NULL;
 						}
@@ -15951,7 +16057,10 @@ void GUIClient::updateInfoUIForMousePosition(const Vec2i& cursor_pos, const Vec2
 			// Remove outline around any previously mouse-overed object (unless it is the main selected ob)
 			if(this->mouseover_selected_gl_ob.nonNull())
 			{
-				const bool mouseover_is_selected_ob = this->selected_ob.nonNull() && this->selected_ob->opengl_engine_ob.nonNull() && (this->selected_ob->opengl_engine_ob == this->mouseover_selected_gl_ob);
+				bool mouseover_is_selected_ob = false;
+				for(auto it = selected_obs.begin(); it != selected_obs.end(); ++it)
+					if((*it)->opengl_engine_ob == this->mouseover_selected_gl_ob)
+						mouseover_is_selected_ob = true;
 				if(!mouseover_is_selected_ob)
 					opengl_engine->deselectObject(this->mouseover_selected_gl_ob);
 				this->mouseover_selected_gl_ob = NULL;
@@ -15987,18 +16096,17 @@ void GUIClient::mouseMoved(MouseEvent& mouse_event)
 		updateInfoUIForMousePosition(mouse_event.cursor_pos, mouse_event.gl_coords, &mouse_event, /*cursor_is_mouse_cursor=*/true);
 
 
-	if(selected_ob.nonNull())
+	if(selected_obs.nonEmpty())
 	{
 		GUIClientGizmoDelegate delegate(this);
-		const Vec4f ob_pos = selected_ob->pos.toVec4fPoint();
+		const Vec4f pivot = getSelectionPivotWS(); // The gizmo is at the selection pivot.
 		const float grid_spacing = ui_interface->snapToGridCheckBoxChecked() ? (float)ui_interface->gridSpacing() : 0.f;
-		if(transform_gizmo && transform_gizmo->mouseMoved(Vec2f((float)mouse_event.cursor_pos.x, (float)mouse_event.cursor_pos.y), ob_pos, &delegate, grid_spacing))
+		if(transform_gizmo && transform_gizmo->mouseMoved(Vec2f((float)mouse_event.cursor_pos.x, (float)mouse_event.cursor_pos.y), pivot, &delegate, grid_spacing))
 		{
 			if(selected_ob_picked_up)
 			{
-				// Update selection_vec_cs if we have picked up this object.
+				// Update selection_vec_cs if we have picked up the selected objects.
 				const Vec4f origin = cam_controller.getPosition().toVec4fPoint();
-				const Vec4f selection_point_ws = obToWorldMatrix(*selected_ob) * selection_point_os;
 				const Vec4f selection_vec_ws = selection_point_ws - origin;
 				selection_vec_cs = cam_controller.vectorToCamSpace(selection_vec_ws);
 			}
@@ -16059,9 +16167,9 @@ void GUIClient::rotateObject(WorldObjectRef ob, const Vec4f& axis, float angle)
 			this->world_state->dirty_from_local_objects.insert(ob);
 		}
 
-		if(this->selected_ob->object_type == WorldObject::ObjectType_Spotlight)
+		if(ob->object_type == WorldObject::ObjectType_Spotlight)
 		{
-			GLLightRef light = this->selected_ob->opengl_light;
+			GLLightRef light = ob->opengl_light;
 			if(light.nonNull())
 			{
 				light->gpu_data.dir = normalise(new_ob_to_world * Vec4f(0, 0, -1, 0));
@@ -16069,8 +16177,8 @@ void GUIClient::rotateObject(WorldObjectRef ob, const Vec4f& axis, float angle)
 			}
 		}
 
-		if(this->terrain_system.nonNull() && ::hasPrefix(selected_ob->content, "biome:"))
-			this->terrain_system->invalidateVegetationMap(selected_ob->getAABBWS());
+		if(this->terrain_system.nonNull() && ::hasPrefix(ob->content, "biome:"))
+			this->terrain_system->invalidateVegetationMap(ob->getAABBWS());
 
 		// Trigger sending update-lightmap update flag message later.
 		//ob->flags |= WorldObject::LIGHTMAP_NEEDS_COMPUTING_FLAG;
@@ -16080,26 +16188,88 @@ void GUIClient::rotateObject(WorldObjectRef ob, const Vec4f& axis, float angle)
 }
 
 
-void GUIClient::deleteSelectedObject()
+void GUIClient::rotateSelectedObjects(const Vec4f& axis, float angle)
 {
-	if(this->selected_ob.nonNull())
+	if(selected_obs.empty() || !allSelectedObjectsModifiable("rotate"))
+		return;
+
+	if(selected_obs.size() == 1)
 	{
-		if(objectModificationAllowedWithMsg(*this->selected_ob, "delete"))
+		rotateObject(*selected_obs.begin(), axis, angle);
+		return;
+	}
+
+	// With several objects selected, each object turns about the selection pivot, so its position changes too.
+	const Quatf rot = Quatf::fromAxisAndAngle(toVec3f(normalise(axis)), angle);
+	const Vec4f pivot = getSelectionPivotWS();
+
+	// Work out the new positions, and check they are allowed, before changing anything.  As for tryToMoveSelectedObjects(), if any object would be constrained, don't rotate any of them.
+	std::vector<Vec3d> new_ob_positions;
+	new_ob_positions.reserve(selected_obs.size());
+	{
+		Lock lock(world_state->mutex);
+
+		for(auto it = selected_obs.begin(); it != selected_obs.end(); ++it)
 		{
-			undo_buffer.startWorldObjectEdit(*selected_ob);
-			undo_buffer.finishWorldObjectEdit(*selected_ob);
+			const WorldObject* ob = it->ptr();
 
-			// Send DestroyObject packet
-			MessageUtils::initPacket(scratch_packet, Protocol::DestroyObject);
-			writeToStream(selected_ob->uid, scratch_packet);
+			const Vec4f new_pos = pivot + rot.rotateVector(ob->pos.toVec4fPoint() - pivot);
+			const Quatf new_q = rot * Quatf::fromAxisAndAngle(normalise(ob->axis), ob->angle);
+			const Matrix4f tentative_new_to_world = Matrix4f::translationMatrix(new_pos) * new_q.toMatrix() * Matrix4f::scaleMatrix(ob->scale.x, ob->scale.y, ob->scale.z);
 
-			enqueueMessageToSend(*this->client_thread, scratch_packet);
+			js::Vector<EdgeMarker, 16> edge_markers;
+			Vec3d clamped_new_pos;
+			const bool valid = clampObjectPositionToParcelForNewTransform(*ob, ob->pos, tentative_new_to_world, edge_markers, clamped_new_pos);
+			if(!valid || !edge_markers.empty())
+			{
+				showErrorNotification("Can't rotate the selected objects - they must stay inside parcels you have write permissions for.");
+				return;
+			}
 
-			deselectObject();
-
-			showInfoNotification("Object deleted.");
+			new_ob_positions.push_back(Vec3d(new_pos[0], new_pos[1], new_pos[2]));
 		}
 	}
+
+	size_t i = 0;
+	for(auto it = selected_obs.begin(); it != selected_obs.end(); ++it)
+	{
+		WorldObjectRef ob = *it;
+		rotateObject(ob, axis, angle); // Rotate in place
+
+		{
+			Lock lock(world_state->mutex);
+			doMoveObject(ob, new_ob_positions[i], ob->getAABBOS()); // Then move to the rotated position.
+		}
+		i++;
+	}
+
+	this->selection_point_ws = pivot + rot.rotateVector(this->selection_point_ws - pivot);
+}
+
+
+void GUIClient::deleteSelectedObjects()
+{
+	if(selected_obs.empty() || !allSelectedObjectsModifiable("delete"))
+		return;
+
+	// Record the deletion of all the objects as a single undo step.
+	undo_buffer.startWorldObjectsEdit(selected_obs);
+	undo_buffer.finishWorldObjectsEdit(selected_obs);
+
+	for(auto it = selected_obs.begin(); it != selected_obs.end(); ++it)
+	{
+		// Send DestroyObject packet
+		MessageUtils::initPacket(scratch_packet, Protocol::DestroyObject);
+		writeToStream((*it)->uid, scratch_packet);
+
+		enqueueMessageToSend(*this->client_thread, scratch_packet);
+	}
+
+	const size_t num_deleted = selected_obs.size();
+
+	deselectAllObjects();
+
+	showInfoNotification((num_deleted == 1) ? "Object deleted." : (toString(num_deleted) + " objects deleted."));
 }
 
 
@@ -16238,137 +16408,338 @@ void GUIClient::createPathControlledPathVisObjects(const WorldObject& ob)
 }
 
 
-static bool isObjectDecal(const WorldObjectRef& ob)
+static bool isObjectDecal(const WorldObject& ob)
 {
-	for(size_t i=0; i<ob->materials.size(); ++i)
-		if(ob->materials[i]->isDecal())
+	for(size_t i=0; i<ob.materials.size(); ++i)
+		if(ob.materials[i]->isDecal())
 			return true;
 	return false;
 }
 
 
-// Can be called when the object is already selected, to do stuff like turn on voxel grid drawing if this is a voxel object.
+void GUIClient::addSelectionVisualsForObject(WorldObject& ob)
+{
+	// Add to the OpenGL engine's selected objects, which are drawn with the selection outline.
+	if(ob.opengl_engine_ob)
+		opengl_engine->selectObject(ob.opengl_engine_ob);
+
+	// Turn on voxel grid drawing if this is a voxel object
+	if((ob.object_type == WorldObject::ObjectType_VoxelGroup) && ob.opengl_engine_ob.nonNull())
+	{
+		for(size_t z=0; z<ob.opengl_engine_ob->materials.size(); ++z)
+			ob.opengl_engine_ob->materials[z].draw_planar_uv_grid = true;
+
+		opengl_engine->objectMaterialsUpdated(*ob.opengl_engine_ob);
+	}
+
+	if(isObjectDecal(ob) && ob.edit_aabb.isNull())
+	{
+		const float edge_w = DECAL_EDGE_AABB_WIDTH;
+		ob.edit_aabb = opengl_engine->makeCuboidEdgeAABBObject(
+			ob.getAABBOS().min_,
+			ob.getAABBOS().max_ + Vec4f(2*edge_w, 2*edge_w, 2*edge_w, 0),  // Extend cube slightly so decal isn't applied to edges.
+			Colour4f(0.6f, 0.8f, 0.7f, 1.f),
+			/*edge_width_scale=*/edge_w
+		);
+
+		ob.edit_aabb->ob_to_world_matrix = obToWorldMatrix(ob) * Matrix4f::translationMatrix(-edge_w, -edge_w, -edge_w);
+		opengl_engine->addObject(ob.edit_aabb);
+	}
+}
+
+
+void GUIClient::removeSelectionVisualsForObject(WorldObject& ob)
+{
+	// Remove edit box
+	if(ob.edit_aabb)
+	{
+		opengl_engine->removeObject(ob.edit_aabb);
+		ob.edit_aabb = nullptr;
+	}
+
+	// Remove from the OpenGL engine's selected objects, so it is no longer drawn with the selection outline.
+	if(ob.opengl_engine_ob)
+		opengl_engine->deselectObject(ob.opengl_engine_ob);
+
+	// Turn off voxel grid drawing if this is a voxel object
+	if((ob.object_type == WorldObject::ObjectType_VoxelGroup) && ob.opengl_engine_ob.nonNull())
+	{
+		for(size_t z=0; z<ob.opengl_engine_ob->materials.size(); ++z)
+			ob.opengl_engine_ob->materials[z].draw_planar_uv_grid = false;
+
+		opengl_engine->objectMaterialsUpdated(*ob.opengl_engine_ob);
+	}
+}
+
+
+Vec4f GUIClient::getSelectionPivotWS() const
+{
+	assert(selected_obs.nonEmpty());
+
+	Vec3d sum(0.0);
+	for(auto it = selected_obs.begin(); it != selected_obs.end(); ++it)
+		sum += (*it)->pos;
+
+	return (sum / (double)selected_obs.size()).toVec4fPoint();
+}
+
+
+bool GUIClient::allSelectedObjectsModifiable(const std::string& action)
+{
+	for(auto it = selected_obs.begin(); it != selected_obs.end(); ++it)
+		if(!objectModificationAllowedWithMsg(**it, action))
+			return false;
+	return true;
+}
+
+
+// If ob is already the only selected object, it stays selected (and stays picked up, if it is), and the object editor is updated for selected_mat_index,
+// e.g. when the user double-clicks another material on the same object.
 void GUIClient::selectObject(const WorldObjectRef& ob, int selected_mat_index)
 {
 	assert(ob.nonNull());
 
-	const bool newly_selected = ob != this->selected_ob;
-
-	// If we had another object selected, deselect the other object.
-	if(this->selected_ob != ob)
-		deselectObject();
-
-
-	this->selected_ob = ob;
-	assert(this->selected_ob->getRefCount() >= 0);
-
-	this->selected_ob->is_selected = true;
-
-	if(newly_selected)
-		this->selection_point_os = Vec4f(0, 0, 0, 1); // Store a default value for this (kind of a pivot point).
-
-
-	// If diagnostics widget is shown, show an AABB visualisation as well.
-	if(ui_interface->diagnosticsVisible() && ui_interface->showObAABBsEnabled() && this->aabb_os_vis_gl_ob.isNull())
+	if((selected_obs.size() == 1) && selected_obs.contains(ob))
 	{
-		// Add object-space AABB visualisation gl ob.
-		this->aabb_os_vis_gl_ob = opengl_engine->makeAABBObject(this->selected_ob->getAABBOS().min_, this->selected_ob->getAABBOS().max_, Colour4f(0.3f, 0.7f, 0.3f, 0.5f));
-		aabb_os_vis_gl_ob->ob_to_world_matrix = selected_ob->obToWorldMatrix() * OpenGLEngine::AABBObjectTransform(selected_ob->getAABBOS().min_, selected_ob->getAABBOS().max_);
-		opengl_engine->addObject(this->aabb_os_vis_gl_ob);
-
-		// Add world-space AABB visualisation gl ob.
-		this->aabb_ws_vis_gl_ob = opengl_engine->makeAABBObject(this->selected_ob->getAABBWS().min_, this->selected_ob->getAABBWS().max_, Colour4f(0.7f, 0.3f, 0.3f, 0.5f));
-		opengl_engine->addObject(this->aabb_ws_vis_gl_ob);
+		addSelectionVisualsForObject(*ob);
+		selectionChanged(/*update_object_editor=*/true, selected_mat_index);
+		return;
 	}
 
-	createPathControlledPathVisObjects(*this->selected_ob);
+	deselectAllObjects();
 
-	// Mark the materials on the hit object as selected
-	if(this->selected_ob->opengl_engine_ob)
+	selected_obs.insert(ob);
+	ob->is_selected = true;
+	addSelectionVisualsForObject(*ob);
+
+	this->selection_point_ws = ob->pos.toVec4fPoint(); // Default value, until set to where the selection ray hit the object.
+
+	selectionChanged(/*update_object_editor=*/true, selected_mat_index);
+}
+
+
+void GUIClient::toggleObjectSelected(const WorldObjectRef& ob, int selected_mat_index)
+{
+	assert(ob.nonNull());
+
+	// Drop the selection if it is picked up, so that the drop (undo edit end, UserDeselectedObject messages) covers the same objects as the pick-up did.
+	dropSelectedObjects();
+
+	if(selected_obs.contains(ob))
 	{
-		opengl_engine->selectObject(selected_ob->opengl_engine_ob);
-		opengl_engine->setSelectionOutlineColour(DEFAULT_OUTLINE_COLOUR);
+		if(selected_obs.size() == 1) // If ob is the only selected object, deselect everything, which also removes the gizmo, placement beam etc.
+		{
+			deselectAllObjects();
+			return;
+		}
+
+		removeSelectionVisualsForObject(*ob);
+		ob->is_selected = false;
+		selected_obs.erase(ob);
+	}
+	else
+	{
+		selected_obs.insert(ob);
+		ob->is_selected = true;
+		addSelectionVisualsForObject(*ob);
 	}
 
-	// Turn on voxel grid drawing if this is a voxel object
-	if((this->selected_ob->object_type == WorldObject::ObjectType_VoxelGroup) && this->selected_ob->opengl_engine_ob.nonNull())
-	{
-		for(size_t z=0; z<this->selected_ob->opengl_engine_ob->materials.size(); ++z)
-			this->selected_ob->opengl_engine_ob->materials[z].draw_planar_uv_grid = true;
+	selectionChanged(/*update_object_editor=*/true, selected_mat_index);
+}
 
-		opengl_engine->objectMaterialsUpdated(*this->selected_ob->opengl_engine_ob);
+
+void GUIClient::createObjectsAndSelectThem(const std::vector<WorldObjectRef>& obs)
+{
+	if(obs.empty() || client_thread.isNull())
+		return;
+
+	deselectAllObjects();
+
+	// Forget any objects from a previous call that haven't arrived yet.
+	if(select_created_end_token != select_created_begin_token)
+		create_object_tracker->forgetRange(select_created_begin_token, select_created_end_token);
+
+	select_created_begin_token = create_object_tracker->makeTokens(obs.size());
+	select_created_end_token = select_created_begin_token + obs.size();
+	num_created_obs_selected = 0;
+
+	for(size_t i=0; i<obs.size(); ++i)
+	{
+		// The server will assign a new UID.  Send a token in the UID field, which we will receive back in a CreateObjectResponse msg, allowing us to select the object.
+		obs[i]->uid = UID(select_created_begin_token + i);
+
+		MessageUtils::initPacket(scratch_packet, Protocol::CreateObject);
+		obs[i]->writeToNetworkStream(scratch_packet);
+		enqueueMessageToSend(*this->client_thread, scratch_packet);
+	}
+}
+
+
+void GUIClient::addCreatedObjectToSelectionIfPending(const WorldObjectRef& ob)
+{
+	if((select_created_end_token == select_created_begin_token) || ob->is_selected)
+		return;
+
+	std::vector<UID> created_uids;
+	create_object_tracker->getCreatedUIDsForRange(select_created_begin_token, select_created_end_token, created_uids);
+	if(!ContainerUtils::contains(created_uids, ob->uid))
+		return;
+
+	if(selected_obs.empty())
+		selectObject(ob, /*selected_mat_index=*/0);
+	else
+		toggleObjectSelected(ob, /*selected_mat_index=*/0); // Adds ob to the selection, as it isn't selected.
+
+	this->selection_point_ws = getSelectionPivotWS();
+
+	num_created_obs_selected++;
+	checkFinishedSelectingCreatedObjects();
+}
+
+
+// Once every object from the last createObjectsAndSelectThem() call has had a response, and the created objects have been selected, stop tracking them.
+void GUIClient::checkFinishedSelectingCreatedObjects()
+{
+	if(select_created_end_token == select_created_begin_token)
+		return;
+
+	size_t num_responses, num_refused;
+	std::string first_error;
+	create_object_tracker->getOutcomesForRange(select_created_begin_token, select_created_end_token, num_responses, num_refused, first_error);
+
+	if((num_responses == select_created_end_token - select_created_begin_token) && (num_created_obs_selected == num_responses - num_refused))
+	{
+		create_object_tracker->forgetRange(select_created_begin_token, select_created_end_token);
+		select_created_begin_token = select_created_end_token = 0;
+	}
+}
+
+
+void GUIClient::selectionChanged(bool update_object_editor, int selected_mat_index)
+{
+	opengl_engine->setSelectionOutlineColour(DEFAULT_OUTLINE_COLOUR);
+
+	// Remove any edge markers
+	while(ob_denied_move_markers.size() > 0)
+	{
+		opengl_engine->removeObject(ob_denied_move_markers.back());
+		ob_denied_move_markers.pop_back();
 	}
 
-	const bool have_edit_permissions = objectModificationAllowed(*this->selected_ob);
+	// Remove visualisation objects for the single selected object.  Re-added below if there is still a single selected object.
+	checkRemoveObAndSetRefToNull(opengl_engine, this->aabb_os_vis_gl_ob);
+	checkRemoveObAndSetRefToNull(opengl_engine, this->aabb_ws_vis_gl_ob);
 
-	// Add an object placement beam
-	if(have_edit_permissions)
+	for(size_t i=0; i<selected_ob_vis_gl_obs.size(); ++i)
+		opengl_engine->removeObject(this->selected_ob_vis_gl_obs[i]);
+	selected_ob_vis_gl_obs.clear();
+
+	bool all_modifiable = true;
+	for(auto it = selected_obs.begin(); it != selected_obs.end(); ++it)
+		if(!objectModificationAllowed(**it))
+			all_modifiable = false;
+
+	const WorldObjectRef single_selected_ob = getSingleSelectedOb();
+
+	// Object placement beam, only shown for a single object.
+	if(single_selected_ob && all_modifiable)
 	{
 		if(!opengl_engine->isObjectAdded(ob_placement_beam))
 		{
 			opengl_engine->addObject(ob_placement_beam);
 			opengl_engine->addObject(ob_placement_marker);
 		}
-
-		if(ui_interface->posAndRot3DControlsEnabled() && transform_gizmo.isNull())
-			transform_gizmo = new TransformGizmo(opengl_engine.ptr(), this->selected_ob->pos.toVec4fPoint());
+	}
+	else
+	{
+		opengl_engine->removeObject(this->ob_placement_beam);
+		opengl_engine->removeObject(this->ob_placement_marker);
 	}
 
-	if(isObjectDecal(ob) && ob->edit_aabb.isNull())
+	// Transform gizmo, at the selection pivot.  Only shown if all selected objects can be modified.
+	if(all_modifiable && ui_interface->posAndRot3DControlsEnabled())
 	{
-		const float edge_w = DECAL_EDGE_AABB_WIDTH;
-		ob->edit_aabb = opengl_engine->makeCuboidEdgeAABBObject(
-			ob->getAABBOS().min_, 
-			ob->getAABBOS().max_ + Vec4f(2*edge_w, 2*edge_w, 2*edge_w, 0),  // Extend cube slightly so decal isn't applied to edges.
-			Colour4f(0.6f, 0.8f, 0.7f, 1.f), 
-			/*edge_width_scale=*/edge_w
-		);
-
-		ob->edit_aabb->ob_to_world_matrix = obToWorldMatrix(*ob) * Matrix4f::translationMatrix(-edge_w, -edge_w, -edge_w);
-		opengl_engine->addObject(ob->edit_aabb);
+		if(transform_gizmo.isNull())
+			transform_gizmo = new TransformGizmo(opengl_engine.ptr(), getSelectionPivotWS());
 	}
+	else
+		transform_gizmo = nullptr;
 
-
-	// Show object editor, hide parcel editor.
-	if(newly_selected)
+	if(single_selected_ob)
 	{
-		ui_interface->setObjectEditorFromOb(*selected_ob, selected_mat_index, /*ob in editing user's world=*/connectedToUsersWorldOrGodUser()); // Update the editor widget with values from the selected object
-		ui_interface->setObjectEditorEnabled(true);
-		ui_interface->showObjectEditor();
-
-		ui_interface->setUIForSelectedObject();
-
-		ui_interface->setObjectEditorControlsEditable(have_edit_permissions);
-		ui_interface->showEditorDockWidget(); // Show the object editor dock widget if it is hidden.
-
-		// Update help text
-		if(have_edit_permissions)
+		// If diagnostics widget is shown, show an AABB visualisation as well.
+		if(ui_interface->diagnosticsVisible() && ui_interface->showObAABBsEnabled())
 		{
-			std::string text;
-			if(selected_ob->object_type == WorldObject::ObjectType_VoxelGroup)
-				text += "Ctrl + left-click: Add voxel.\n"
-				"Alt + left-click: Delete voxel.\n"
-				"\n";
-	
-			text += "'P' key: Pick up/drop object.\n"
-				"Click and drag the mouse to move the object around when picked up.\n"
-				"'[' and  ']' keys rotate the object.\n"
-				"PgUp and  pgDown keys rotate the object.\n"
-				"'-' and '+' keys move object near/far.\n"
-				"Esc key: deselect object.";
-	
-			ui_interface->setHelpInfoLabel(text);
+			// Add object-space AABB visualisation gl ob.
+			this->aabb_os_vis_gl_ob = opengl_engine->makeAABBObject(single_selected_ob->getAABBOS().min_, single_selected_ob->getAABBOS().max_, Colour4f(0.3f, 0.7f, 0.3f, 0.5f));
+			aabb_os_vis_gl_ob->ob_to_world_matrix = single_selected_ob->obToWorldMatrix() * OpenGLEngine::AABBObjectTransform(single_selected_ob->getAABBOS().min_, single_selected_ob->getAABBOS().max_);
+			opengl_engine->addObject(this->aabb_os_vis_gl_ob);
+
+			// Add world-space AABB visualisation gl ob.
+			this->aabb_ws_vis_gl_ob = opengl_engine->makeAABBObject(single_selected_ob->getAABBWS().min_, single_selected_ob->getAABBWS().max_, Colour4f(0.7f, 0.3f, 0.3f, 0.5f));
+			opengl_engine->addObject(this->aabb_ws_vis_gl_ob);
+		}
+
+		createPathControlledPathVisObjects(*single_selected_ob);
+
+		// Show object editor, hide parcel editor.
+		if(update_object_editor)
+		{
+			ui_interface->setObjectEditorFromOb(*single_selected_ob, selected_mat_index, /*ob in editing user's world=*/connectedToUsersWorldOrGodUser()); // Update the editor widget with values from the selected object
+			ui_interface->setObjectEditorEnabled(true);
+			ui_interface->showObjectEditor();
+			ui_interface->setObjectEditorControlsEditable(all_modifiable);
+			ui_interface->showEditorDockWidget(); // Show the object editor dock widget if it is hidden.
 		}
 	}
-}
-		
-
-void GUIClient::deselectObject()
-{
-	if(this->selected_ob.nonNull())
+	else
 	{
-		this->selected_ob->is_selected = false;
-		dropSelectedObject();
+		// The object editor only edits a single object.
+		ui_interface->setObjectEditorEnabled(false);
+	}
+
+	ui_interface->setUIForSelectedObject();
+
+	// Update help text
+	if(all_modifiable)
+	{
+		std::string text;
+		if(single_selected_ob && (single_selected_ob->object_type == WorldObject::ObjectType_VoxelGroup))
+			text += "Ctrl + left-click: Add voxel.\n"
+			"Alt + left-click: Delete voxel.\n"
+			"\n";
+
+		if(!single_selected_ob)
+			text += toString(selected_obs.size()) + " objects selected.\n";
+
+		text += "Shift + double-click: Add/remove object from selection.\n"
+			"'P' key: Pick up/drop object.\n"
+			"Click and drag the mouse to move the object around when picked up.\n"
+			"'[' and  ']' keys rotate the object.\n"
+			"PgUp and  pgDown keys rotate the object.\n"
+			"'-' and '+' keys move object near/far.\n"
+			"Esc key: deselect object.";
+
+		ui_interface->setHelpInfoLabel(text);
+	}
+	else
+		ui_interface->setHelpInfoLabelToDefaultText();
+}
+
+
+void GUIClient::deselectAllObjects()
+{
+	if(selected_obs.nonEmpty())
+	{
+		dropSelectedObjects();
+
+		for(auto it = selected_obs.begin(); it != selected_obs.end(); ++it)
+		{
+			WorldObject* ob = it->ptr();
+			ob->is_selected = false;
+			removeSelectionVisualsForObject(*ob);
+		}
+		selected_obs.clear();
 
 		// Remove placement beam from 3d engine
 		opengl_engine->removeObject(this->ob_placement_beam);
@@ -16383,13 +16754,6 @@ void GUIClient::deselectObject()
 			ob_denied_move_markers.pop_back();
 		}
 
-		// Remove edit box
-		if(selected_ob->edit_aabb)
-		{
-			opengl_engine->removeObject(selected_ob->edit_aabb);
-			selected_ob->edit_aabb = NULL;
-		}
-
 		// Remove visualisation objects
 		checkRemoveObAndSetRefToNull(opengl_engine, this->aabb_os_vis_gl_ob);
 		checkRemoveObAndSetRefToNull(opengl_engine, this->aabb_ws_vis_gl_ob);
@@ -16398,23 +16762,7 @@ void GUIClient::deselectObject()
 			opengl_engine->removeObject(this->selected_ob_vis_gl_obs[i]);
 		selected_ob_vis_gl_obs.clear();
 
-
-
-		// Deselect any currently selected object
-		opengl_engine->deselectObject(this->selected_ob->opengl_engine_ob);
-
-		// Turn off voxel grid drawing if this is a voxel object
-		if((this->selected_ob->object_type == WorldObject::ObjectType_VoxelGroup) && this->selected_ob->opengl_engine_ob.nonNull())
-		{
-			for(size_t z=0; z<this->selected_ob->opengl_engine_ob->materials.size(); ++z)
-				this->selected_ob->opengl_engine_ob->materials[z].draw_planar_uv_grid = false;
-
-			opengl_engine->objectMaterialsUpdated(*this->selected_ob->opengl_engine_ob);
-		}
-
 		ui_interface->setObjectEditorEnabled(false);
-
-		this->selected_ob = NULL;
 
 		this->shown_object_modification_error_msg = false;
 
@@ -16487,7 +16835,7 @@ void GUIClient::onMouseWheelEvent(MouseWheelEvent& e)
 		}
 	}
 
-	if(this->selected_ob.nonNull() && selected_ob_picked_up)
+	if(selected_obs.nonEmpty() && selected_ob_picked_up)
 	{
 		this->selection_vec_cs[1] *= (1.0f + e.angle_delta.y * 0.004f);
 	}
@@ -17411,7 +17759,7 @@ void GUIClient::useActionTriggered(bool use_mouse_cursor)
 				if(!ob->target_url.empty() && !ob->isPortal()) // And the object has a target URL: (and is not a portal; portals should be walked through, not E-pressed)
 				{
 					// If the mouse-overed ob is currently selected, and is editable, don't show the hyperlink, because 'E' is the key to pick up the object.
-					const bool selected_editable_ob = (selected_ob.ptr() == ob) && objectModificationAllowed(*ob);
+					const bool selected_editable_ob = ob->is_selected && objectModificationAllowed(*ob);
 
 					if(!selected_editable_ob)
 					{
@@ -17581,6 +17929,7 @@ void GUIClient::openGearInventory()
 
 void GUIClient::convertSelectedObjectToGearItem()
 {
+	const WorldObjectRef selected_ob = getSingleSelectedOb();
 	if(selected_ob)
 	{
 		URLString use_model_url = selected_ob->model_url;
@@ -18099,8 +18448,8 @@ void GUIClient::keyPressed(KeyEvent& e)
 
 	if(e.key == Key::Key_Escape)
 	{
-		if(this->selected_ob.nonNull())
-			deselectObject();
+		if(selected_obs.nonEmpty())
+			deselectAllObjects();
 
 		if(this->selected_parcel.nonNull())
 			deselectParcel();
@@ -18111,7 +18460,8 @@ void GUIClient::keyPressed(KeyEvent& e)
 			stop_video_recording_requested = true;
 	}
 
-	if(selected_ob.nonNull() && selected_ob->web_view_data.nonNull()) // If we have a web-view object selected, send keyboard input to it:
+	const WorldObjectRef selected_ob = getSingleSelectedOb();
+	if(selected_ob.nonNull() && selected_ob->web_view_data.nonNull()) // If we have a single web-view object selected, send keyboard input to it:
 	{
 		ui_interface->setKeyboardCameraMoveEnabled(false); // We don't want WASD keys etc. to move the camera while we enter text into the webview, so disable camera moving from the keyboard.
 		selected_ob->web_view_data->keyPressed(&e);
@@ -18126,10 +18476,7 @@ void GUIClient::keyPressed(KeyEvent& e)
 	
 	if(keyIsDeleteKey(e.key))
 	{
-		if(this->selected_ob.nonNull())
-		{
-			deleteSelectedObject();
-		}
+		deleteSelectedObjects();
 	}
 	else if(e.key == Key::Key_O)
 	{
@@ -18292,27 +18639,27 @@ void GUIClient::keyPressed(KeyEvent& e)
 	{
 		openGearInventory();
 	}
-	if(this->selected_ob.nonNull())
+	if(selected_obs.nonEmpty())
 	{
 		const float angle_step = Maths::pi<float>() / 32;
 		if(e.key == Key::Key_LeftBracket)
 		{
-			// Rotate object clockwise around z axis
-			rotateObject(this->selected_ob, Vec4f(0,0,1,0), -angle_step);
+			// Rotate objects clockwise around z axis
+			rotateSelectedObjects(Vec4f(0,0,1,0), -angle_step);
 		}
 		else if(e.key == Key::Key_RightBracket)
 		{
-			rotateObject(this->selected_ob, Vec4f(0,0,1,0), angle_step);
+			rotateSelectedObjects(Vec4f(0,0,1,0), angle_step);
 		}
 		else if(e.key == Key::Key_PageUp)
 		{
-			// Rotate object clockwise around camera right-vector
-			rotateObject(this->selected_ob, this->cam_controller.getRightVec().toVec4fVector(), -angle_step);
+			// Rotate objects clockwise around camera right-vector
+			rotateSelectedObjects(this->cam_controller.getRightVec().toVec4fVector(), -angle_step);
 		}
 		else if(e.key == Key::Key_PageDown)
 		{
-			// Rotate object counter-clockwise around camera right-vector
-			rotateObject(this->selected_ob, this->cam_controller.getRightVec().toVec4fVector(), angle_step);
+			// Rotate objects counter-clockwise around camera right-vector
+			rotateSelectedObjects(this->cam_controller.getRightVec().toVec4fVector(), angle_step);
 		}
 		else if(e.key == Key::Key_Equals || e.key == Key::Key_Plus)
 		{
@@ -18325,9 +18672,9 @@ void GUIClient::keyPressed(KeyEvent& e)
 		else if(e.key == Key::Key_P)
 		{
 			if(!this->selected_ob_picked_up)
-				pickUpSelectedObject();
+				pickUpSelectedObjects();
 			else
-				dropSelectedObject();
+				dropSelectedObjects();
 		}
 	}
 
@@ -18415,7 +18762,8 @@ void GUIClient::handleTextInputEvent(TextInputEvent& text_input_event)
 			return;
 	}
 
-	if(selected_ob.nonNull() && selected_ob->web_view_data.nonNull()) // If we have a web-view object selected, send keyboard input to it:
+	const WorldObjectRef selected_ob = getSingleSelectedOb();
+	if(selected_ob.nonNull() && selected_ob->web_view_data.nonNull()) // If we have a single web-view object selected, send keyboard input to it:
 	{
 		ui_interface->setKeyboardCameraMoveEnabled(false); // We don't want WASD keys etc. to move the camera while we enter text into the webview, so disable camera moving from the keyboard.
 		selected_ob->web_view_data->handleTextInputEvent(text_input_event);

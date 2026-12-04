@@ -2749,8 +2749,8 @@ void MainWindow::on_actionAdd_Decal_triggered()
 
 	showInfoNotification("Decal Object created.");
 
-	// Deselect any currently selected object
-	gui_client.deselectObject();
+	// Deselect any currently selected objects
+	gui_client.deselectAllObjects();
 }
 
 
@@ -2795,22 +2795,27 @@ void MainWindow::on_actionAdd_Voxels_triggered()
 
 	showInfoNotification("Voxel Object created.");
 
-	// Deselect any currently selected object
-	gui_client.deselectObject();
+	// Deselect any currently selected objects
+	gui_client.deselectAllObjects();
 }
 
 
 void MainWindow::on_actionCopy_Object_triggered()
 {
-	if(gui_client.selected_ob.nonNull())
+	if(gui_client.selected_obs.nonEmpty())
 	{
 		QClipboard* clipboard = QGuiApplication::clipboard();
 		QMimeData* mime_data = new QMimeData();
 
+		// x-substrata-objects-binary format: uint32 version, uint32 num objects, then each object written with WorldObject::writeToStream().
 		BufferOutStream temp_buf;
-		gui_client.selected_ob->writeToStream(temp_buf);
+		temp_buf.writeUInt32(1); // version
+		temp_buf.writeUInt32((uint32)gui_client.selected_obs.size());
+		for(auto it = gui_client.selected_obs.begin(); it != gui_client.selected_obs.end(); ++it)
+			(*it)->writeToStream(temp_buf);
 
-		mime_data->setData(/*mime-type:*/"x-substrata-object-binary", QByteArray((const char*)temp_buf.buf.data(), (int)temp_buf.buf.size()));
+		mime_data->setData(/*mime-type:*/"x-substrata-objects-binary", QByteArray((const char*)temp_buf.buf.data(), (int)temp_buf.buf.size()));
+
 		clipboard->setMimeData(mime_data);
 	}
 }
@@ -2872,9 +2877,9 @@ void MainWindow::handlePasteOrDropMimeData(const QMimeData* mime_data)
 				if(image_path_to_load.empty() && model_path_to_load.empty())
 					throw glare::Exception("Pasted files / URLs did not contain a supported image or model format.");
 			}
-			else if(mime_data->hasFormat("x-substrata-object-binary")) // Binary encoded substrata object, from a user copying a substrata object.
+			else if(mime_data->hasFormat("x-substrata-objects-binary")) // Binary encoded substrata objects, from a user copying substrata objects.
 			{
-				const QByteArray ob_data = mime_data->data("x-substrata-object-binary");
+				const QByteArray ob_data = mime_data->data("x-substrata-objects-binary");
 
 				// Copy QByteArray to BufferInStream
 				BufferInStream in_stream_buf;
@@ -2884,21 +2889,47 @@ void MainWindow::handlePasteOrDropMimeData(const QMimeData* mime_data)
 
 				try
 				{
-					// Deserialise object
-					WorldObjectRef pasted_ob = new WorldObject();
-					readWorldObjectFromStream(in_stream_buf, *pasted_ob);
+					// Deserialise objects
+					const uint32 version = in_stream_buf.readUInt32();
+					if(version != 1)
+						throw glare::Exception("Unsupported pasted objects version " + toString(version) + ".");
 
-					// Choose a position for the pasted object.
-					Vec3d new_ob_pos;
-					if(pasted_ob->pos.getDist(gui_client.cam_controller.getFirstPersonPosition()) > 50.0) // If the source object is far from the camera:
+					const uint32 num_obs = in_stream_buf.readUInt32();
+					const uint32 MAX_NUM_PASTED_OBS = 10000;
+					if(num_obs > MAX_NUM_PASTED_OBS)
+						throw glare::Exception("Too many objects to paste (" + toString(num_obs) + ", max " + toString(MAX_NUM_PASTED_OBS) + ").");
+
+					std::vector<WorldObjectRef> pasted_obs;
+					for(uint32 i=0; i<num_obs; ++i)
 					{
-						// Position pasted object in front of the camera.
-						const float ob_w = pasted_ob->getAABBWSLongestLength();
-						new_ob_pos = gui_client.cam_controller.getFirstPersonPosition() + gui_client.cam_controller.getForwardsVec() * myMax(2.f, ob_w * 2.0f);
+						WorldObjectRef pasted_ob = new WorldObject();
+						readWorldObjectFromStream(in_stream_buf, *pasted_ob);
+						pasted_obs.push_back(pasted_ob);
+					}
+
+					if(pasted_obs.empty())
+						return;
+
+					// Choose a translation for the pasted objects.  All objects are moved by the same translation, so they keep their arrangement.
+					Vec3d centre(0.0);
+					js::AABBox group_aabb_ws = js::AABBox::emptyAABBox();
+					for(size_t i=0; i<pasted_obs.size(); ++i)
+					{
+						centre += pasted_obs[i]->pos;
+						group_aabb_ws.enlargeToHoldAABBox(pasted_obs[i]->getAABBWS());
+					}
+					centre /= (double)pasted_obs.size();
+
+					Vec3d translation(0.0);
+					if(centre.getDist(gui_client.cam_controller.getFirstPersonPosition()) > 50.0) // If the source objects are far from the camera:
+					{
+						// Position pasted objects in front of the camera.
+						const float group_w = group_aabb_ws.longestLength();
+						translation = gui_client.cam_controller.getFirstPersonPosition() + gui_client.cam_controller.getForwardsVec() * myMax(2.f, group_w * 2.0f) - centre;
 					}
 					else
 					{
-						// If the camera is near the source object, position pasted object besides the source object.
+						// If the camera is near the source objects, position pasted objects besides the source objects.
 						// Translate along an axis depending on the camera viewpoint.
 						Vec3d use_offset_vec;
 						if(std::fabs(gui_client.cam_controller.getRightVec().x) > std::fabs(gui_client.cam_controller.getRightVec().y))
@@ -2907,49 +2938,55 @@ void MainWindow::handlePasteOrDropMimeData(const QMimeData* mime_data)
 							use_offset_vec = (gui_client.cam_controller.getRightVec().y > 0) ? Vec3d(0,1,0) : Vec3d(0,-1,0);
 
 						// We don't want to paste directly in the same place as another object (for example a previously pasted object), otherwise users can create duplicate objects by mistake and lose them.
-						// So check if there is already an object there, and choose another position if so.
-						new_ob_pos = pasted_ob->pos;
+						// So check if there is already an object at any of the new positions, and choose another translation if so.
 						for(int i=0; i<100; ++i)
 						{
-							const Vec3d tentative_pos = pasted_ob->pos + use_offset_vec * (i + 1) * 0.5f;
-							if(!gui_client.isObjectWithPosition(tentative_pos))
+							const Vec3d tentative_translation = use_offset_vec * (i + 1) * 0.5f;
+							bool clash = false;
+							for(size_t z=0; z<pasted_obs.size(); ++z)
+								if(gui_client.isObjectWithPosition(pasted_obs[z]->pos + tentative_translation))
+								{
+									clash = true;
+									break;
+								}
+
+							if(!clash)
 							{
-								new_ob_pos = tentative_pos;
+								translation = tentative_translation;
 								break;
 							}
 						}
 					}
 
-					pasted_ob->pos = new_ob_pos;
-					pasted_ob->transformChanged();
-
-					// Check permissions
-					bool ob_pos_in_parcel;
-					const bool have_creation_perms = gui_client.haveParcelObjectCreatePermissions(new_ob_pos, ob_pos_in_parcel);
-					if(!have_creation_perms)
+					for(size_t i=0; i<pasted_obs.size(); ++i)
 					{
-						if(ob_pos_in_parcel)
-							showErrorNotification("You do not have write permissions, and are not an admin for this parcel.");
-						else
-							showErrorNotification("You can only create objects in a parcel that you have write permissions for.");
-						return;
+						pasted_obs[i]->pos += translation;
+						pasted_obs[i]->transformChanged();
 					}
 
-					// Create object, by sending CreateObject message to server
-					// The server will assign a new UID.  Send a token in the UID field, which we will receive back in a CreateObjectResponse msg, allowing us to select the object.
-					pasted_ob->uid = UID(gui_client.nextCreateObjectToken());
+					// Check permissions for all objects before creating any of them.
+					for(size_t i=0; i<pasted_obs.size(); ++i)
 					{
-						MessageUtils::initPacket(scratch_packet, Protocol::CreateObject);
-						pasted_ob->writeToNetworkStream(scratch_packet);
-
-						enqueueMessageToSend(*gui_client.client_thread, scratch_packet);
-
-						showInfoNotification("Object pasted.");
+						bool ob_pos_in_parcel;
+						const bool have_creation_perms = gui_client.haveParcelObjectCreatePermissions(pasted_obs[i]->pos, ob_pos_in_parcel);
+						if(!have_creation_perms)
+						{
+							if(ob_pos_in_parcel)
+								showErrorNotification("You do not have write permissions, and are not an admin for this parcel.");
+							else
+								showErrorNotification("You can only create objects in a parcel that you have write permissions for.");
+							return;
+						}
 					}
+
+					// Create the objects, by sending CreateObject messages to the server.  They are selected when they are created.
+					gui_client.createObjectsAndSelectThem(pasted_obs);
+
+					showInfoNotification((pasted_obs.size() == 1) ? "Object pasted." : (toString(pasted_obs.size()) + " objects pasted."));
 				}
 				catch(glare::Exception& e)
 				{
-					conPrint("Error while reading object from clipboard: " + e.what());
+					conPrint("Error while reading objects from clipboard: " + e.what());
 				}
 			}
 			else if(mime_data->hasImage()) // Image data (for example from snip screen)
@@ -3041,11 +3078,9 @@ void MainWindow::glWidgetPasteShortcutTriggered()
 
 void MainWindow::on_actionCloneObject_triggered()
 {
-	if(gui_client.selected_ob.nonNull())
+	if(gui_client.selected_obs.nonEmpty())
 	{
-		WorldObjectRef source_ob = gui_client.selected_ob;
-
-		// Position cloned object besides the source object.
+		// Position cloned objects besides the source objects.  All clones are offset by the same vector, so they keep their arrangement.
 		// Translate along an axis depending on the camera viewpoint.
 		Vec3d use_offset_vec;
 		if(std::fabs(gui_client.cam_controller.getRightVec().x) > std::fabs(gui_client.cam_controller.getRightVec().y))
@@ -3053,57 +3088,56 @@ void MainWindow::on_actionCloneObject_triggered()
 		else
 			use_offset_vec = (gui_client.cam_controller.getRightVec().y > 0) ? Vec3d(0,1,0) : Vec3d(0,-1,0);
 
-		const Vec3d new_ob_pos = source_ob->pos + use_offset_vec;
-
-		bool ob_pos_in_parcel;
-		const bool have_creation_perms = gui_client.haveParcelObjectCreatePermissions(new_ob_pos, ob_pos_in_parcel);
-		if(!have_creation_perms)
+		// Check permissions for all clones before creating any of them.
+		for(auto it = gui_client.selected_obs.begin(); it != gui_client.selected_obs.end(); ++it)
 		{
-			if(ob_pos_in_parcel)
-				showErrorNotification("You do not have write permissions, and are not an admin for this parcel.");
-			else
-				showErrorNotification("You can only create objects in a parcel that you have write permissions for.");
-			return;
+			bool ob_pos_in_parcel;
+			const bool have_creation_perms = gui_client.haveParcelObjectCreatePermissions((*it)->pos + use_offset_vec, ob_pos_in_parcel);
+			if(!have_creation_perms)
+			{
+				if(ob_pos_in_parcel)
+					showErrorNotification("You do not have write permissions, and are not an admin for this parcel.");
+				else
+					showErrorNotification("You can only create objects in a parcel that you have write permissions for.");
+				return;
+			}
 		}
 
-		WorldObjectRef new_world_object = new WorldObject();
-
-		new_world_object->uid = UID(gui_client.nextCreateObjectToken()); // UID will be set by the server. Send a random token which we will receive back in a CreateObjectResponse msg, allowing us to select the object.
-		new_world_object->object_type = source_ob->object_type;
-		new_world_object->model_url = source_ob->model_url;
-		new_world_object->script = source_ob->script;
-		new_world_object->materials = source_ob->materials; // TODO: clone?
-		new_world_object->content = source_ob->content;
-		new_world_object->target_url = source_ob->target_url;
-		new_world_object->pos = new_ob_pos;
-		new_world_object->axis = source_ob->axis;
-		new_world_object->angle = source_ob->angle;
-		new_world_object->scale = source_ob->scale;
-		new_world_object->flags = source_ob->flags;// | WorldObject::LIGHTMAP_NEEDS_COMPUTING_FLAG; // Lightmaps need to be built for it.
-		new_world_object->getDecompressedVoxels() = source_ob->getDecompressedVoxels();
-		new_world_object->getCompressedVoxels() = source_ob->getCompressedVoxels();
-		new_world_object->audio_source_url = source_ob->audio_source_url;
-		new_world_object->audio_volume = source_ob->audio_volume;
-		new_world_object->setAABBOS(source_ob->getAABBOS());
-
-		new_world_object->max_model_lod_level = source_ob->max_model_lod_level;
-		new_world_object->mass = source_ob->mass;
-		new_world_object->friction = source_ob->friction;
-		new_world_object->restitution = source_ob->restitution;
-
-
-		// Send CreateObject message to server
+		std::vector<WorldObjectRef> new_obs;
+		for(auto it = gui_client.selected_obs.begin(); it != gui_client.selected_obs.end(); ++it)
 		{
-			MessageUtils::initPacket(scratch_packet, Protocol::CreateObject);
-			new_world_object->writeToNetworkStream(scratch_packet);
+			const WorldObject* source_ob = it->ptr();
 
-			enqueueMessageToSend(*gui_client.client_thread, scratch_packet);
+			WorldObjectRef new_world_object = new WorldObject();
+			new_world_object->object_type = source_ob->object_type;
+			new_world_object->model_url = source_ob->model_url;
+			new_world_object->script = source_ob->script;
+			new_world_object->materials = source_ob->materials; // TODO: clone?
+			new_world_object->content = source_ob->content;
+			new_world_object->target_url = source_ob->target_url;
+			new_world_object->pos = source_ob->pos + use_offset_vec;
+			new_world_object->axis = source_ob->axis;
+			new_world_object->angle = source_ob->angle;
+			new_world_object->scale = source_ob->scale;
+			new_world_object->flags = source_ob->flags;// | WorldObject::LIGHTMAP_NEEDS_COMPUTING_FLAG; // Lightmaps need to be built for it.
+			new_world_object->getDecompressedVoxels() = source_ob->getDecompressedVoxels();
+			new_world_object->getCompressedVoxels() = source_ob->getCompressedVoxels();
+			new_world_object->audio_source_url = source_ob->audio_source_url;
+			new_world_object->audio_volume = source_ob->audio_volume;
+			new_world_object->setAABBOS(source_ob->getAABBOS());
+
+			new_world_object->max_model_lod_level = source_ob->max_model_lod_level;
+			new_world_object->mass = source_ob->mass;
+			new_world_object->friction = source_ob->friction;
+			new_world_object->restitution = source_ob->restitution;
+
+			new_obs.push_back(new_world_object);
 		}
 
-		// Deselect any currently selected object
-		gui_client.deselectObject();
+		// Create the clones, by sending CreateObject messages to the server.  They are selected when they are created.
+		gui_client.createObjectsAndSelectThem(new_obs);
 
-		showInfoNotification("Object cloned.");
+		showInfoNotification((new_obs.size() == 1) ? "Object cloned." : (toString(new_obs.size()) + " objects cloned."));
 	}
 	else
 	{
@@ -3116,10 +3150,7 @@ void MainWindow::on_actionCloneObject_triggered()
 
 void MainWindow::on_actionDeleteObject_triggered()
 {
-	if(gui_client.selected_ob.nonNull())
-	{
-		gui_client.deleteSelectedObject();
-	}
+	gui_client.deleteSelectedObjects();
 }
 
 
@@ -3412,8 +3443,7 @@ void MainWindow::on_actionFind_Object_triggered()
 				{
 					WorldObject* ob = res.getValue().ptr();
 
-					gui_client.deselectObject();
-					gui_client.selectObject(ob, /*selected_mat_index=*/0);
+					gui_client.selectObject(ob, /*selected_mat_index=*/0); // Makes ob the only selected object.
 				}
 				else
 					found = false;
@@ -3455,8 +3485,7 @@ void MainWindow::on_actionList_Objects_Nearby_triggered()
 				{
 					WorldObject* ob = res.getValue().ptr();
 
-					gui_client.deselectObject();
-					gui_client.selectObject(ob, /*selected_mat_index=*/0);
+					gui_client.selectObject(ob, /*selected_mat_index=*/0); // Makes ob the only selected object.
 				}
 				else
 					found = false;
@@ -3843,8 +3872,9 @@ void MainWindow::on_actionUndo_triggered()
 
 	try
 	{
-		WorldObjectRef ob = gui_client.undo_buffer.getUndoWorldObject();
-		gui_client.applyUndoOrRedoObject(ob);
+		std::vector<WorldObjectRef> obs;
+		gui_client.undo_buffer.getUndoWorldObjects(obs);
+		gui_client.applyUndoOrRedoObjects(obs);
 	}
 	catch(glare::Exception& e)
 	{
@@ -3857,8 +3887,9 @@ void MainWindow::on_actionRedo_triggered()
 {
 	try
 	{
-		WorldObjectRef ob = gui_client.undo_buffer.getRedoWorldObject();
-		gui_client.applyUndoOrRedoObject(ob);
+		std::vector<WorldObjectRef> obs;
+		gui_client.undo_buffer.getRedoWorldObjects(obs);
+		gui_client.applyUndoOrRedoObjects(obs);
 	}
 	catch(glare::Exception& e)
 	{
@@ -4009,7 +4040,8 @@ void MainWindow::on_actionMute_Audio_toggled(bool checked)
 
 void MainWindow::on_actionSave_Object_To_Disk_triggered()
 {
-	if(gui_client.selected_ob)
+	const WorldObjectRef selected_ob = gui_client.getSingleSelectedOb(); // Saving only works with a single selected object.
+	if(selected_ob)
 	{
 		QString last_save_object_dir = settings->value("mainwindow/lastSaveObjectDir").toString();
 
@@ -4029,7 +4061,7 @@ void MainWindow::on_actionSave_Object_To_Disk_triggered()
 
 			try
 			{
-				const std::string xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" + gui_client.selected_ob->serialiseToXML(/*tab depth=*/0);
+				const std::string xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" + selected_ob->serialiseToXML(/*tab depth=*/0);
 
 				FileUtils::writeEntireFileTextMode(QtUtils::toStdString(selected_filename), xml);
 
@@ -4491,12 +4523,13 @@ void MainWindow::scriptChangedInEditor(UID ob_uid, ScriptEditorWindow* editor)
 {
 	const std::string script = QtUtils::toIndString(editor->getShaderText());
 
-	if(gui_client.selected_ob && (gui_client.selected_ob->uid == ob_uid))
+	const WorldObjectRef selected_ob = gui_client.getSingleSelectedOb(); // The object editor only shows an object when a single object is selected.
+	if(selected_ob && (selected_ob->uid == ob_uid))
 	{
 		// Apply via the object editor, so that the object editor stays in sync with the object.
 		ui->objectEditor->setScriptText(script);
 
-		BitUtils::setBit(gui_client.selected_ob->changed_flags, WorldObject::SCRIPT_CHANGED); // Reload the script even if the text is unchanged, e.g. when Apply is clicked.
+		BitUtils::setBit(selected_ob->changed_flags, WorldObject::SCRIPT_CHANGED); // Reload the script even if the text is unchanged, e.g. when Apply is clicked.
 
 		objectEditedSlot();
 	}
@@ -4554,11 +4587,12 @@ void MainWindow::environmentSettingChangedSlot()
 
 void MainWindow::bakeObjectLightmapSlot()
 {
-	if(gui_client.selected_ob.nonNull())
+	const WorldObjectRef selected_ob = gui_client.getSingleSelectedOb(); // Triggered from the object editor, which is only enabled for a single selected object.
+	if(selected_ob.nonNull())
 	{
 		// Don't bake lightmaps for objects with sketal animation for now (creating second UV set removes joints and weights).
-		const bool has_skeletal_anim = gui_client.selected_ob->opengl_engine_ob.nonNull() && gui_client.selected_ob->opengl_engine_ob->mesh_data.nonNull() &&
-			!gui_client.selected_ob->opengl_engine_ob->mesh_data->animation_data.animations.empty();
+		const bool has_skeletal_anim = selected_ob->opengl_engine_ob.nonNull() && selected_ob->opengl_engine_ob->mesh_data.nonNull() &&
+			!selected_ob->opengl_engine_ob->mesh_data->animation_data.animations.empty();
 
 		if(has_skeletal_anim)
 		{
@@ -4566,10 +4600,10 @@ void MainWindow::bakeObjectLightmapSlot()
 		}
 		else
 		{
-			gui_client.selected_ob->lightmap_baking = true;
+			selected_ob->lightmap_baking = true;
 
-			BitUtils::setBit(gui_client.selected_ob->flags, WorldObject::LIGHTMAP_NEEDS_COMPUTING_FLAG);
-			gui_client.objs_with_lightmap_rebuild_needed.insert(gui_client.selected_ob);
+			BitUtils::setBit(selected_ob->flags, WorldObject::LIGHTMAP_NEEDS_COMPUTING_FLAG);
+			gui_client.objs_with_lightmap_rebuild_needed.insert(selected_ob);
 			lightmap_flag_timer->start(/*msec=*/20); // Trigger sending update-lightmap update flag message later.
 		}
 	}
@@ -4578,11 +4612,12 @@ void MainWindow::bakeObjectLightmapSlot()
 
 void MainWindow::bakeObjectLightmapHighQualSlot()
 {
-	if(gui_client.selected_ob.nonNull())
+	const WorldObjectRef selected_ob = gui_client.getSingleSelectedOb(); // Triggered from the object editor, which is only enabled for a single selected object.
+	if(selected_ob.nonNull())
 	{
 		// Don't bake lightmaps for objects with sketal animation for now (creating second UV set removes joints and weights).
-		const bool has_skeletal_anim = gui_client.selected_ob->opengl_engine_ob.nonNull() && gui_client.selected_ob->opengl_engine_ob->mesh_data.nonNull() &&
-			!gui_client.selected_ob->opengl_engine_ob->mesh_data->animation_data.animations.empty();
+		const bool has_skeletal_anim = selected_ob->opengl_engine_ob.nonNull() && selected_ob->opengl_engine_ob->mesh_data.nonNull() &&
+			!selected_ob->opengl_engine_ob->mesh_data->animation_data.animations.empty();
 
 		if(has_skeletal_anim)
 		{
@@ -4590,10 +4625,10 @@ void MainWindow::bakeObjectLightmapHighQualSlot()
 		}
 		else
 		{
-			gui_client.selected_ob->lightmap_baking = true;
+			selected_ob->lightmap_baking = true;
 
-			BitUtils::setBit(gui_client.selected_ob->flags, WorldObject::HIGH_QUAL_LIGHTMAP_NEEDS_COMPUTING_FLAG);
-			gui_client.objs_with_lightmap_rebuild_needed.insert(gui_client.selected_ob);
+			BitUtils::setBit(selected_ob->flags, WorldObject::HIGH_QUAL_LIGHTMAP_NEEDS_COMPUTING_FLAG);
+			gui_client.objs_with_lightmap_rebuild_needed.insert(selected_ob);
 			lightmap_flag_timer->start(/*msec=*/20); // Trigger sending update-lightmap update flag message later.
 		}
 	}
@@ -4602,9 +4637,10 @@ void MainWindow::bakeObjectLightmapHighQualSlot()
 
 void MainWindow::removeLightmapSignalSlot()
 {
-	if(gui_client.selected_ob.nonNull())
+	const WorldObjectRef selected_ob = gui_client.getSingleSelectedOb(); // Triggered from the object editor, which is only enabled for a single selected object.
+	if(selected_ob.nonNull())
 	{
-		gui_client.selected_ob->lightmap_url.clear();
+		selected_ob->lightmap_url.clear();
 
 		objectEditedSlot();
 	}
@@ -4621,9 +4657,10 @@ void MainWindow::posAndRot3DControlsToggledSlot()
 
 void MainWindow::materialSelectedInBrowser(const std::string& path)
 {
-	if(gui_client.selected_ob.nonNull())
+	const WorldObjectRef selected_ob = gui_client.getSingleSelectedOb(); // Materials are applied via the object editor, which is only enabled for a single selected object.
+	if(selected_ob.nonNull())
 	{
-		const bool have_edit_permissions = gui_client.objectModificationAllowedWithMsg(*gui_client.selected_ob, "edit");
+		const bool have_edit_permissions = gui_client.objectModificationAllowedWithMsg(*selected_ob, "edit");
 		if(have_edit_permissions)
 			this->ui->objectEditor->materialSelectedInBrowser(path);
 		else
@@ -4744,9 +4781,8 @@ void MainWindow::glWidgetMouseReleased(QMouseEvent* e)
 
 void MainWindow::setUIForSelectedObject() // Enable/disable delete object action etc..
 {
-	const bool have_selected_ob = gui_client.selected_ob.nonNull();
-	this->ui->actionCloneObject->setEnabled(have_selected_ob);
-	this->ui->actionDeleteObject->setEnabled(have_selected_ob);
+	this->ui->actionCloneObject->setEnabled(gui_client.selected_obs.nonEmpty());
+	this->ui->actionDeleteObject->setEnabled(gui_client.selected_obs.nonEmpty());
 }
 
 
@@ -4987,8 +5023,9 @@ void MainWindow::glWidgetMouseMoved(QMouseEvent* e)
 
 void MainWindow::updateObjectEditorObTransformSlot()
 {
-	if(gui_client.selected_ob.nonNull())
-		ui->objectEditor->setTransformFromObject(*gui_client.selected_ob);
+	const WorldObjectRef selected_ob = gui_client.getSingleSelectedOb(); // The object editor only shows an object when a single object is selected.
+	if(selected_ob.nonNull())
+		ui->objectEditor->setTransformFromObject(*selected_ob);
 }
 
 

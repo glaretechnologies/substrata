@@ -56,6 +56,7 @@ Copyright Glare Technologies Limited 2024 -
 #include <utils/TimerQueue.h>
 #include <utils/RateLimitedSender.h>
 #include <utils/LinearIterSet.h>
+#include <utils/HashSet.h>
 #include <maths/PCG32.h>
 #include <maths/LineSegment4f.h>
 #include <networking/IPAddress.h>
@@ -248,6 +249,7 @@ public:
 	};
 	
 	void thirdPersonCameraToggled(bool enabled);
+	void applyUndoOrRedoObjects(const std::vector<WorldObjectRef>& restored_obs); // Applies the state of the objects in an undo or redo step.
 	void applyUndoOrRedoObject(const WorldObjectRef& restored_ob);
 	void summonBike();
 	void summonHovercar();
@@ -302,10 +304,27 @@ private:
 	TerrainEditor* getOrCreateTerrainEditor(); // Returns NULL if there is no terrain system.
 	void discardTerrainEditor();
 public:
-	void rotateObject(WorldObjectRef ob, const Vec4f& axis, float angle);
-	void selectObject(const WorldObjectRef& ob, int selected_mat_index); // Can be called when the object is already selected, to do stuff like turn on voxel grid drawing if this is a voxel object.
-	void deleteSelectedObject();
-	void deselectObject();
+	// Object selection.  Shift+double-click adds an object to the selection, or removes it.  Moving, rotating, picking up and deleting act on
+	// all the selected objects.  The object editor and other single-object features only work when exactly one object is selected.
+	void selectObject(const WorldObjectRef& ob, int selected_mat_index); // Makes ob the only selected object.
+	void toggleObjectSelected(const WorldObjectRef& ob, int selected_mat_index); // Adds ob to the selection, or removes it if it is already selected.
+	void deselectAllObjects();
+	Vec4f getSelectionPivotWS() const; // Mean position of the selected objects.  The transform gizmo is drawn here.  Requires a non-empty selection.
+	void rotateSelectedObjects(const Vec4f& axis, float angle); // Rotates each selected object about the selection pivot.  Does nothing if any of them can't be modified.
+	void deleteSelectedObjects();
+
+	// Sends a CreateObject message for each object, e.g. for pasted or cloned objects, and makes the created objects the selection as they arrive.  Sets the UID of each object to its create token.
+	// The caller should check create permissions first.
+	void createObjectsAndSelectThem(const std::vector<WorldObjectRef>& obs);
+private:
+	void addCreatedObjectToSelectionIfPending(const WorldObjectRef& ob); // If ob was created by the last createObjectsAndSelectThem() call, adds it to the selection.
+	void checkFinishedSelectingCreatedObjects();
+	void addSelectionVisualsForObject(WorldObject& ob); // Outline, voxel grid, decal edit box.  Also called when a selected object's graphics have been (re)loaded.
+	void removeSelectionVisualsForObject(WorldObject& ob);
+	void rotateObject(WorldObjectRef ob, const Vec4f& axis, float angle); // Rotates ob in place.  Does nothing if ob can't be modified.
+	void selectionChanged(bool update_object_editor, int selected_mat_index); // Updates the gizmo, placement beam, object editor etc. for the current selection.
+	bool allSelectedObjectsModifiable(const std::string& action); // Shows an error notification if not.
+public:
 	void deselectParcel();
 	void visitSubURL(const std::string& URL, bool push_cur_URL_on_nav_stack = true, bool adjust_cur_URL_pos_back = false); // Visit a substrata 'sub://' URL.  Checks hostname and only reconnects if the hostname is different from the current one.
 	GLObjectRef makeNameTagGLObject(const std::string& nametag);
@@ -387,8 +406,8 @@ public:
 	bool getPixelForPoint(const Vec4f& point_ws, Vec2f& pixel_coords_out) const; // Get screen-space coordinates for a world-space point.  Returns true if point is visible from camera.
 	bool getGLUICoordsForPoint(const Vec4f& point_ws, Vec2f& coords_out) const; // Returns true if point is visible from camera.
 
-	void pickUpSelectedObject();
-	void dropSelectedObject();
+	void pickUpSelectedObjects();
+	void dropSelectedObjects();
 
 	void checkForLODChanges(Timer& timer_event_timer);
 	void checkForAudioRangeChanges();
@@ -424,7 +443,9 @@ public:
 	virtual void newCellInProximity(const Vec3<int>& cell_coords) override;
 	//----------------------- End ObLoadingCallbacks interface -----------------------
 
-	void tryToMoveObject(WorldObjectRef ob, /*const Matrix4f& tentative_new_to_world*/const Vec4f& desired_new_ob_pos);
+	// Moves the selected objects by translation, constrained to the parcels the user can write to.  A single object slides along a parcel
+	// boundary.  Several objects only move if none of them would be constrained, so that they keep their arrangement.
+	void tryToMoveSelectedObjects(const Vec4f& translation);
 	void doMoveObject(WorldObjectRef ob, const Vec3d& new_ob_pos, const js::AABBox& aabb_os) REQUIRES(world_state->mutex);
 	void doMoveAndRotateObject(WorldObjectRef ob, const Vec3d& new_ob_pos, const Vec3f& new_axis, float new_angle, const js::AABBox& aabb_os, bool summoning_object) REQUIRES(world_state->mutex);
 
@@ -609,10 +630,11 @@ private:
 public:
 	ThreadSafeQueue<Reference<ThreadMessage> > msg_queue; // for messages from ClientThread etc.. to this object.
 
-	WorldObjectRef selected_ob;
-	Vec4f selection_vec_cs; // Vector from camera to selected point on object, in camera space
-	Vec4f selection_point_os; // Point on selected object where selection ray hit, in object space.
-	bool selected_ob_picked_up; // Is selected object 'picked up' e.g. being moved?
+	WorldObjectRef getSingleSelectedOb() const; // If selected_obs has size 1, return its only element, otherwise return the null ref.
+	HashSet<WorldObjectRef, WorldObjectRefHash> selected_obs; // Each selected object also has is_selected set.
+	Vec4f selection_vec_cs; // Vector from camera to selection_point_ws, in camera space
+	Vec4f selection_point_ws; // Point where the selection ray hit an object.  Moves and rotates with the selected objects.  Used when the selection is picked up.
+	bool selected_ob_picked_up; // Are the selected objects 'picked up' e.g. being moved?
 
 	ParcelRef selected_parcel;
 
@@ -824,7 +846,7 @@ public:
 	bool force_new_undo_edit; // // Multiple edits using the object editor, in a short timespan, will be merged together, unless force_new_undo_edit is true (is set when undo or redo is issued).
 	std::map<UID, UID> recreated_ob_uid; // Map from old object UID to recreated object UID when an object deletion is undone.
 
-	UID last_restored_ob_uid_in_edit;
+	std::map<uint64, UID> restored_ob_create_tokens; // Map from the CreateObject token sent to recreate an object, when its deletion is undone, to its old UID.  Used to add to recreated_ob_uid.
 
 	GLUIRef gl_ui;
 	GestureUI gesture_ui; // Draws gesture buttons, also selfie and enable mic button
@@ -1103,4 +1125,10 @@ public:
 	// We only send a token for objects we actually want to be selected - we don't want to select summoned vehicles, objects that are created by scripts etc.
 	uint64 last_create_object_token;
 	UID last_created_ob_UID;
+
+	// CreateObjectTracker tokens [select_created_begin_token, select_created_end_token) are for objects from the last createObjectsAndSelectThem() call, which are added to the selection
+	// when they arrive.  Empty range when there are no such objects still to arrive.
+	uint64 select_created_begin_token;
+	uint64 select_created_end_token;
+	size_t num_created_obs_selected; // Number of objects from the range that have been added to the selection so far.
 };

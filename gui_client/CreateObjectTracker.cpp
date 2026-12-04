@@ -17,6 +17,15 @@ uint64 CreateObjectTracker::makeToken()
 }
 
 
+uint64 CreateObjectTracker::makeTokens(size_t num_tokens)
+{
+	Lock lock(mutex);
+	const uint64 begin_token = next_token;
+	next_token += num_tokens;
+	return begin_token;
+}
+
+
 bool CreateObjectTracker::handleCreateObjectResponse(uint32 result, uint64 client_token, UID created_ob_uid, const std::string& error_msg)
 {
 	Lock lock(mutex);

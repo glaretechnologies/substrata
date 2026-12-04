@@ -47,6 +47,7 @@ public:
 	};
 
 	uint64 makeToken(); // Token 0 is never handed out, so it can't be confused with a create that isn't tracked.
+	uint64 makeTokens(size_t num_tokens); // Reserves the contiguous range [returned token, returned token + num_tokens), even if other threads are making tokens at the same time.
 
 	// Returns whether this was a token we handed out, i.e. whether the code that made the object is responsible for reporting it.
 	bool handleCreateObjectResponse(uint32 result, uint64 client_token, UID created_ob_uid, const std::string& error_msg);
