@@ -249,8 +249,9 @@ public:
 	};
 	
 	void thirdPersonCameraToggled(bool enabled);
-	void applyUndoOrRedoObjects(const std::vector<WorldObjectRef>& restored_obs); // Applies the state of the objects in an undo or redo step.
+	void applyUndoOrRedoActions(const std::vector<UndoRedoObjectAction>& actions); // Applies an undo or redo step: sets object states, recreating objects if needed, and deletes objects.
 	void applyUndoOrRedoObject(const WorldObjectRef& restored_ob);
+	void deleteObjectForUndoOrRedo(const UID& ob_uid);
 	void summonBike();
 	void summonHovercar();
 	void summonBoat();

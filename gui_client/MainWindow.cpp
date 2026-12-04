@@ -3872,9 +3872,14 @@ void MainWindow::on_actionUndo_triggered()
 
 	try
 	{
-		std::vector<WorldObjectRef> obs;
-		gui_client.undo_buffer.getUndoWorldObjects(obs);
-		gui_client.applyUndoOrRedoObjects(obs);
+		// Drop any picked-up objects first, which records the move as an edit.  Recording it after moving back in the undo buffer would discard the edits after the undo position.
+		gui_client.dropSelectedObjects();
+
+		std::vector<UndoRedoObjectAction> actions;
+		if(gui_client.undo_buffer.getUndoActions(actions))
+			gui_client.applyUndoOrRedoActions(actions);
+		else
+			showInfoNotification("Waiting for the server to create the objects - try again in a moment.");
 	}
 	catch(glare::Exception& e)
 	{
@@ -3887,9 +3892,14 @@ void MainWindow::on_actionRedo_triggered()
 {
 	try
 	{
-		std::vector<WorldObjectRef> obs;
-		gui_client.undo_buffer.getRedoWorldObjects(obs);
-		gui_client.applyUndoOrRedoObjects(obs);
+		// Drop any picked-up objects first, which records the move as an edit.  Recording it after moving forward in the undo buffer would discard the edits after the undo position.
+		gui_client.dropSelectedObjects();
+
+		std::vector<UndoRedoObjectAction> actions;
+		if(gui_client.undo_buffer.getRedoActions(actions))
+			gui_client.applyUndoOrRedoActions(actions);
+		else
+			showInfoNotification("Waiting for the server to create the objects - try again in a moment.");
 	}
 	catch(glare::Exception& e)
 	{

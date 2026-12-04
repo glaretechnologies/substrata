@@ -52,6 +52,7 @@ void UndoBuffer::startWorldObjectEdit(const WorldObject& ob)
 {
 	//conPrint("UndoBuffer::startWorldObjectEdit()");
 
+	current_edit.obs.clear();
 	current_edit.obs.resize(1);
 	current_edit.obs[0].ob_uid = ob.uid;
 	serialiseObject(ob, current_edit.obs[0].start);
@@ -73,6 +74,7 @@ void UndoBuffer::finishWorldObjectEdit(const WorldObject& ob)
 
 void UndoBuffer::startWorldObjectsEdit(const HashSet<WorldObjectRef, WorldObjectRefHash>& obs)
 {
+	current_edit.obs.clear();
 	current_edit.obs.resize(obs.size());
 	size_t i = 0;
 	for(auto it = obs.begin(); it != obs.end(); ++it)
@@ -142,42 +144,148 @@ void UndoBuffer::replaceFinishWorldObjectEdit(const WorldObject& ob)
 }
 
 
-void UndoBuffer::getUndoWorldObjects(std::vector<WorldObjectRef>& obs_out)
+void UndoBuffer::addCreateObjectsEdit(const std::vector<WorldObjectRef>& obs)
 {
-	//conPrint("UndoBuffer::getUndoWorldObjects()");
-
-	obs_out.clear();
-
-	if(chunks.empty() || index == 0)
+	current_edit.obs.clear();
+	current_edit.obs.resize(obs.size());
+	for(size_t i=0; i<obs.size(); ++i)
 	{
-		//conPrint("nothing to undo to");
-		return;
+		current_edit.obs[i].change_type = UndoBufferObjectState::ChangeType_Create;
+		current_edit.obs[i].pending_create_token = obs[i]->uid.value();
+		serialiseObject(*obs[i], current_edit.obs[i].end);
+
+		pending_create_tokens.insert(obs[i]->uid.value());
 	}
 
-	const int chunk_to_pop = index - 1;
-
-	//conPrint("Undoing edit " + toString(chunk_to_pop));
-
-	index--;
-
-	const std::vector<UndoBufferObjectState>& edit_obs = chunks[chunk_to_pop].obs;
-	for(size_t i=0; i<edit_obs.size(); ++i)
-		obs_out.push_back(deserialiseObject(edit_obs[i].start));
+	if(!current_edit.obs.empty())
+		pushCurrentEdit();
 }
 
 
-void UndoBuffer::getRedoWorldObjects(std::vector<WorldObjectRef>& obs_out)
+void UndoBuffer::handleCreateObjectResponse(uint64 create_token, bool created, const UID& ob_uid)
 {
-	obs_out.clear();
+	if(pending_create_tokens.erase(create_token) == 0)
+		return; // Not a token from addCreateObjectsEdit(), or its edit has since been trimmed.
+
+	// Search from the most recent edit, as that is where the creation is most likely to be.
+	for(int c=(int)chunks.size() - 1; c >= 0; --c)
+	{
+		std::vector<UndoBufferObjectState>& edit_obs = chunks[c].obs;
+		for(size_t i=0; i<edit_obs.size(); ++i)
+			if(edit_obs[i].pending_create_token == create_token)
+			{
+				if(created)
+				{
+					edit_obs[i].ob_uid = ob_uid;
+					edit_obs[i].pending_create_token = 0;
+				}
+				else
+				{
+					// The object was never created, so there is nothing to undo for it.  Remove it from the edit, and remove the edit if that leaves it empty.
+					edit_obs.erase(edit_obs.begin() + i);
+					if(edit_obs.empty())
+					{
+						chunks.erase(chunks.begin() + c);
+						if(index > c)
+							index--;
+					}
+				}
+				return;
+			}
+	}
+}
+
+
+void UndoBuffer::addDeleteObjectsEdit(const HashSet<WorldObjectRef, WorldObjectRefHash>& obs)
+{
+	current_edit.obs.clear();
+	current_edit.obs.resize(obs.size());
+	size_t i = 0;
+	for(auto it = obs.begin(); it != obs.end(); ++it)
+	{
+		const WorldObject* ob = it->ptr();
+		current_edit.obs[i].change_type = UndoBufferObjectState::ChangeType_Delete;
+		current_edit.obs[i].ob_uid = ob->uid;
+		serialiseObject(*ob, current_edit.obs[i].start);
+		i++;
+	}
+
+	if(!current_edit.obs.empty())
+		pushCurrentEdit();
+}
+
+
+void UndoBuffer::getActions(const UndoBufferEdit& edit, bool undo, std::vector<UndoRedoObjectAction>& actions_out)
+{
+	actions_out.clear();
+
+	for(size_t i=0; i<edit.obs.size(); ++i)
+	{
+		const UndoBufferObjectState& state = edit.obs[i];
+		if(state.pending_create_token != 0)
+			continue; // We don't know the UID of the created object yet, so can't do anything to it.
+
+		UndoRedoObjectAction action;
+		action.ob_uid = state.ob_uid;
+		switch(state.change_type)
+		{
+		case UndoBufferObjectState::ChangeType_Modify:
+			action.ob = deserialiseObject(undo ? state.start : state.end);
+			break;
+		case UndoBufferObjectState::ChangeType_Create:
+			if(!undo)
+				action.ob = deserialiseObject(state.end); // Undoing a creation deletes the object (leaves action.ob null), redoing it recreates the object.
+			break;
+		case UndoBufferObjectState::ChangeType_Delete:
+			if(undo)
+				action.ob = deserialiseObject(state.start); // Undoing a deletion recreates the object, redoing it deletes the object (leaves action.ob null).
+			break;
+		}
+
+		if(action.ob)
+			action.ob->uid = state.ob_uid; // The serialised state of a created object has its create token as its UID.
+
+		actions_out.push_back(action);
+	}
+}
+
+
+bool UndoBuffer::hasPendingCreations(const UndoBufferEdit& edit)
+{
+	for(size_t i=0; i<edit.obs.size(); ++i)
+		if(edit.obs[i].pending_create_token != 0)
+			return true;
+	return false;
+}
+
+
+bool UndoBuffer::getUndoActions(std::vector<UndoRedoObjectAction>& actions_out)
+{
+	actions_out.clear();
+
+	if(chunks.empty() || index == 0)
+		return true; // Nothing to undo.
+
+	if(hasPendingCreations(chunks[index - 1]))
+		return false;
+
+	index--;
+	getActions(chunks[index], /*undo=*/true, actions_out);
+	return true;
+}
+
+
+bool UndoBuffer::getRedoActions(std::vector<UndoRedoObjectAction>& actions_out)
+{
+	actions_out.clear();
 
 	if(index >= (int)chunks.size())
-		return;
+		return true; // Nothing to redo.
 
-	const int chunk_to_pop = index;
+	if(hasPendingCreations(chunks[index]))
+		return false;
 
+	getActions(chunks[index], /*undo=*/false, actions_out);
 	index++;
-
-	const std::vector<UndoBufferObjectState>& edit_obs = chunks[chunk_to_pop].obs;
-	for(size_t i=0; i<edit_obs.size(); ++i)
-		obs_out.push_back(deserialiseObject(edit_obs[i].end));
+	return true;
 }

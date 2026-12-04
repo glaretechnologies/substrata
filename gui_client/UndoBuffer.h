@@ -13,6 +13,7 @@ Copyright Glare Technologies Limited 2021 -
 #include <Mutex.h>
 #include <AllocatorVector.h>
 #include <map>
+#include <set>
 #include <unordered_set>
 #include <vector>
 template <class Key, class HashFunc> class HashSet;
@@ -36,11 +37,30 @@ If user selects redo, then edit 2 will be reapplied, with the state being set to
 class UndoBufferObjectState
 {
 public:
-	UID ob_uid;
+	UndoBufferObjectState() : change_type(ChangeType_Modify), pending_create_token(0) {}
+
+	enum ChangeType
+	{
+		ChangeType_Modify, // The object existed before and after the edit.
+		ChangeType_Create, // The object was created by the edit.  Only end is used.
+		ChangeType_Delete  // The object was deleted by the edit.  Only start is used.
+	};
+	ChangeType change_type;
+
+	UID ob_uid; // Invalid while pending_create_token is non-zero.
+	uint64 pending_create_token; // For ChangeType_Create: the CreateObject token, until the server's CreateObjectResponse gives us the object's UID.  0 otherwise.
 
 	// Serialised object state at start and end of edit:
 	glare::AllocatorVector<unsigned char, 16> start;
 	glare::AllocatorVector<unsigned char, 16> end;
+};
+
+
+// What undoing or redoing an edit does to one object.
+struct UndoRedoObjectAction
+{
+	UID ob_uid;
+	WorldObjectRef ob; // The state to set the object to, recreating it if it no longer exists.  Null if the object should be deleted.
 };
 
 
@@ -68,16 +88,30 @@ public:
 
 	void replaceFinishWorldObjectEdit(const WorldObject& ob); // Replaces ob's end state in the last edit.  Does nothing if ob isn't in the last edit.
 
-	// Gets the objects as they were at the start of the last edit, and moves back one edit.  Leaves obs_out empty if there is nothing to undo.
-	void getUndoWorldObjects(std::vector<WorldObjectRef>& obs_out);
-	// Gets the objects as they were at the end of the next edit, and moves forward one edit.  Leaves obs_out empty if there is nothing to redo.
-	void getRedoWorldObjects(std::vector<WorldObjectRef>& obs_out);
+	// Records the creation of objects as a single edit.  The UID of each object must be its CreateObject token.  Pass each CreateObjectResponse to handleCreateObjectResponse().
+	void addCreateObjectsEdit(const std::vector<WorldObjectRef>& obs);
+	// Sets the UID of the created object, or if the server refused to create it, removes it from its edit.  Does nothing for tokens that aren't from addCreateObjectsEdit().
+	void handleCreateObjectResponse(uint64 create_token, bool created, const UID& ob_uid);
+
+	// Records the deletion of objects as a single edit.
+	void addDeleteObjectsEdit(const HashSet<WorldObjectRef, WorldObjectRefHash>& obs);
+
+	// Gets what to do to each object to undo the last edit, and moves back one edit.  Leaves actions_out empty if there is nothing to undo.
+	// Returns false, without moving, if the edit created objects that the server hasn't given UIDs to yet.
+	bool getUndoActions(std::vector<UndoRedoObjectAction>& actions_out);
+	// Gets what to do to each object to redo the next edit, and moves forward one edit.  Leaves actions_out empty if there is nothing to redo.
+	// Returns false, without moving, if the edit created objects that the server hasn't given UIDs to yet.
+	bool getRedoActions(std::vector<UndoRedoObjectAction>& actions_out);
 
 private:
 	void pushCurrentEdit();
+	static bool hasPendingCreations(const UndoBufferEdit& edit);
+	static void getActions(const UndoBufferEdit& edit, bool undo, std::vector<UndoRedoObjectAction>& actions_out);
 
 	UndoBufferEdit current_edit; // Edit that has been started but not finished.
 
 	std::vector<UndoBufferEdit> chunks;
 	int index; // Chunks < index will be restored on Undo, chunks >= index will be restored on redo.
+
+	std::set<uint64> pending_create_tokens; // Tokens of created objects in chunks that the server hasn't responded to yet.  Lets handleCreateObjectResponse() ignore other responses cheaply.
 };

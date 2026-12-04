@@ -10730,7 +10730,11 @@ void GUIClient::handleMessages(double global_time, double cur_time)
 				}
 			}
 
-			// Objects from createObjectsAndSelectThem(): select the object if it has been created already.  Otherwise it is selected when it is created.
+			// Objects from createObjectsAndSelectThem(), from any call, not just the last one: record the object's UID (or its refusal) in the undo buffer.
+			if(handled_by_tracker)
+				undo_buffer.handleCreateObjectResponse(m->client_token, /*created=*/m->result == Protocol::CreateObjectResult_Success, m->object_uid);
+
+			// Objects from the last createObjectsAndSelectThem() call: select the object if it has been created already.  Otherwise it is selected when it is created.
 			if(handled_by_tracker && (m->client_token >= select_created_begin_token) && (m->client_token < select_created_end_token))
 			{
 				if(m->result == Protocol::CreateObjectResult_Success)
@@ -12562,10 +12566,41 @@ void GUIClient::thirdPersonCameraToggled(bool enabled)
 }
 
 
-void GUIClient::applyUndoOrRedoObjects(const std::vector<WorldObjectRef>& restored_obs)
+void GUIClient::applyUndoOrRedoActions(const std::vector<UndoRedoObjectAction>& actions)
 {
-	for(size_t i=0; i<restored_obs.size(); ++i)
-		applyUndoOrRedoObject(restored_obs[i]);
+	for(size_t i=0; i<actions.size(); ++i)
+	{
+		if(actions[i].ob.nonNull())
+			applyUndoOrRedoObject(actions[i].ob);
+		else
+			deleteObjectForUndoOrRedo(actions[i].ob_uid);
+	}
+}
+
+
+void GUIClient::deleteObjectForUndoOrRedo(const UID& ob_uid)
+{
+	// If the object has been recreated by undoing its deletion, it has a new UID.
+	auto recreated_res = recreated_ob_uid.find(ob_uid);
+	const UID use_uid = (recreated_res != recreated_ob_uid.end()) ? recreated_res->second : ob_uid;
+
+	WorldObjectRef ob;
+	{
+		Lock lock(this->world_state->mutex);
+		auto res = this->world_state->objects.find(use_uid);
+		if(res != this->world_state->objects.end())
+			ob = res.getValue();
+	}
+	if(ob.isNull())
+		return; // Object has already been deleted.
+
+	if(ob->is_selected)
+		toggleObjectSelected(ob, /*selected_mat_index=*/0); // Remove from the selection.
+
+	// Send DestroyObject packet
+	MessageUtils::initPacket(scratch_packet, Protocol::DestroyObject);
+	writeToStream(use_uid, scratch_packet);
+	enqueueMessageToSend(*this->client_thread, scratch_packet);
 }
 
 
@@ -16253,8 +16288,7 @@ void GUIClient::deleteSelectedObjects()
 		return;
 
 	// Record the deletion of all the objects as a single undo step.
-	undo_buffer.startWorldObjectsEdit(selected_obs);
-	undo_buffer.finishWorldObjectsEdit(selected_obs);
+	undo_buffer.addDeleteObjectsEdit(selected_obs);
 
 	for(auto it = selected_obs.begin(); it != selected_obs.end(); ++it)
 	{
@@ -16572,6 +16606,9 @@ void GUIClient::createObjectsAndSelectThem(const std::vector<WorldObjectRef>& ob
 		obs[i]->writeToNetworkStream(scratch_packet);
 		enqueueMessageToSend(*this->client_thread, scratch_packet);
 	}
+
+	// Record the creation of the objects as a single undo step.  The objects' UIDs are filled in as the CreateObjectResponses arrive.
+	undo_buffer.addCreateObjectsEdit(obs);
 }
 
 
