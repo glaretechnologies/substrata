@@ -700,6 +700,7 @@ public:
 	PhysicsShape portal_shape;
 
 	PhysicsShape unit_cube_shape;
+	PhysicsShape parcel_cube_shape; // Unit cube as a triangle mesh, for axis-aligned box parcels.  Not a convex box shape, which ray casts treat as solid, so that rays from inside a parcel can hit objects inside it.
 
 	Reference<MeshData> single_voxel_meshdata;
 	Reference<PhysicsShapeData> single_voxel_shapedata;

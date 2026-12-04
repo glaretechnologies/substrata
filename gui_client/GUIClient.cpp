@@ -689,6 +689,8 @@ void GUIClient::afterGLInitInitialise(double device_pixel_ratio, Reference<OpenG
 		MeshBuilding::MeshBuildingResults results = MeshBuilding::makeImageCube(*opengl_engine->vert_buf_allocator);
 		image_cube_opengl_mesh = results.opengl_mesh_data;
 		image_cube_shape = results.physics_shape;
+
+		parcel_cube_shape = PhysicsWorld::createJoltShapeForIndigoMesh(*results.indigo_mesh, PhysicsObject::ShapeType_tri_mesh);
 	}
 
 	// Make unit-cube raymesh (used for placeholder model)
@@ -8380,7 +8382,7 @@ void GUIClient::updateParcelGraphics()
 
 							// Make physics object for parcel:
 							assert(parcel->physics_object.isNull());
-							parcel->physics_object = parcel->makePhysicsObject(this->unit_cube_shape);
+							parcel->physics_object = parcel->makePhysicsObject(this->parcel_cube_shape);
 							physics_world->addObject(parcel->physics_object);
 						}
 						else // else if opengl ob is not null:
@@ -12478,7 +12480,7 @@ void GUIClient::addParcelObjects()
 
 				// Make physics object for parcel:
 				assert(parcel->physics_object.isNull());
-				parcel->physics_object = parcel->makePhysicsObject(this->unit_cube_shape);
+				parcel->physics_object = parcel->makePhysicsObject(this->parcel_cube_shape);
 				physics_world->addObject(parcel->physics_object);
 			}
 		}
