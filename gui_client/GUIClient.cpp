@@ -6309,7 +6309,7 @@ void GUIClient::processPlayerPhysicsInput(float dt, bool world_render_has_keyboa
 		{	player_physics.processMoveForwards(-1.f * selfie_move_factor, SHIFT_down, this->cam_controller); move_key_pressed = true; }
 		if(A_down)
 		{	player_physics.processStrafeRight(-1.f * selfie_move_factor, SHIFT_down, this->cam_controller); move_key_pressed = true; }
-		if(D_down)
+		if(D_down && !CTRL_down) // Check CTRL_down to prevent CTRL+D (clone object) shortcut moving camera right.
 		{	player_physics.processStrafeRight(1.f * selfie_move_factor, SHIFT_down, this->cam_controller); move_key_pressed = true; }
 
 		// Move vertically up or down in flymode.
