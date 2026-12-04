@@ -131,6 +131,28 @@ void renderWorldPage(ServerAllWorldsState& world_state, const web::RequestInfo& 
 			const std::string native_URL = "sub://" + hostname.str() + "/" + world_name;
 			page += "<p>Visit in native app: <a href=\"" + native_URL + "\">" + web::Escaping::HTMLEscape(native_URL) + "</a></p>";
 
+			// Show photos taken in this world, newest first.
+			{
+				std::string photos_html;
+				const int max_num_photos_to_display = 30;
+				int num_photos_displayed = 0;
+				for(auto it = world_state.photos.rbegin(); (it != world_state.photos.rend()) && (num_photos_displayed < max_num_photos_to_display); ++it) // Newest first
+				{
+					const Photo* photo = it->second.ptr();
+					if((photo->state == Photo::State_published) && (photo->world_name == world_name))
+					{
+						photos_html += "<a href=\"/photo/" + toString(photo->id) + "\"" + (photo->isVideo() ? " class=\"video-thumb\"" : "") + "><img class=\"generic-image\" src=\"" + photo->midSizeImageURLPath() + "\" alt=\"photo\" /></a>   \n";
+						num_photos_displayed++;
+					}
+				}
+
+				if(!photos_html.empty())
+				{
+					page += "<h3>Photos</h3>\n";
+					page += "<div class=\"generic-image-container\">\n" + photos_html + "</div>\n";
+				}
+			}
+
 			if(logged_in_user_is_world_owner) // Show edit link If the user is logged in and owns this world
 				page += "<br/><br/><div><a href=\"/edit_world/" + URLEscapeWorldName(world_name) + "\">Edit world</a></div>";
 			
