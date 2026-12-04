@@ -11,6 +11,7 @@ Copyright Glare Technologies Limited 2026 -
 #include "SubstrataLuaScript.h"
 #include "SubstrataLuaVM.h"
 #include "UID.h"
+#include "WorldObject.h"
 #if GUI_CLIENT
 #include "../gui_client/GUIClient.h"
 #include "../gui_client/LuaScriptParticles.h"
@@ -99,6 +100,16 @@ bool LuaParticleFunctions::readNamedParam(lua_State* state, int value_index, con
 	case Atom_end_emission_colour:   p.end_emission_colour   = LuaUtils::getVec3f(state, value_index);             return true;
 	case Atom_start_luminance:       p.start_luminance       = readFloatParam(state, value_index, func_name, key); return true;
 	case Atom_end_luminance:         p.end_luminance         = readFloatParam(state, value_index, func_name, key); return true;
+	case Atom_texture_url:
+	{
+		if(lua_type(state, value_index) != LUA_TSTRING)
+			throw glare::Exception(std::string(func_name) + ": '" + key + "' must be a string" + errorContextString(state));
+		const string_view url = LuaUtils::getStringAsStringView(state, value_index);
+		if(url.size() > WorldObject::MAX_URL_SIZE)
+			throw glare::Exception(std::string(func_name) + ": '" + key + "' is too long (max length " + toString(WorldObject::MAX_URL_SIZE) + ")" + errorContextString(state));
+		p.texture_url = url;
+		return true;
+	}
 	default:
 		return false;
 	}
@@ -127,6 +138,7 @@ bool LuaParticleFunctions::pushNamedParam(lua_State* state, int key_atom, const 
 	case Atom_end_emission_colour:   LuaUtils::pushVec3f(state, p.end_emission_colour);      return true; // Push Vec3f
 	case Atom_start_luminance:       lua_pushnumber(state, p.start_luminance);               return true; // Push number
 	case Atom_end_luminance:         lua_pushnumber(state, p.end_luminance);                 return true; // Push number
+	case Atom_texture_url:           LuaUtils::pushString(state, p.texture_url);             return true; // Push string
 	default:
 		return false;
 	}

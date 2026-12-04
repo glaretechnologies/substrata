@@ -5023,12 +5023,55 @@ void GUIClient::updateSplatObjectTransform(WorldObject& ob, const Vec4f& pos_ws,
 }
 
 
+Reference<OpenGLTexture> GUIClient::getOrStartLoadingParticleTexture(const URLString& texture_url, const Vec3d& pos, const UID& ob_uid)
+{
+	if(!isValidImageTextureURL(texture_url))
+		return nullptr;
+
+	const Vec4f pos_ws = pos.toVec4fPoint();
+	const float aabb_ws_longest_len = 1.f; // The size of a particle cloud isn't known here, so load it with the priority of a 1 m object.
+
+	ResourceRef resource = resource_manager->getExistingResourceForURL(texture_url);
+	if(resource.nonNull() && (resource->getState() == Resource::State_Present)) // If the texture is present on disk:
+	{
+		const OpenGLTextureKey local_abs_tex_path(resource_manager->getLocalAbsPathForResource(*resource));
+
+		Reference<OpenGLTexture> texture = opengl_engine->getTextureIfLoaded(local_abs_tex_path);
+		if(texture.nonNull())
+			return texture;
+
+		if(ob_uid.valid())
+			this->loading_texture_URL_to_world_ob_UID_map[texture_url].insert(ob_uid); // So that handleUploadedTexture() gives the object's emitter the texture once it has loaded.
+
+		startLoadingTextureForLocalPath(local_abs_tex_path, resource, pos_ws, aabb_ws_longest_len, /*max task dist=*/std::numeric_limits<float>::infinity(), /*importance factor=*/1.f, TextureParams());
+	}
+	else
+	{
+		DownloadingResourceInfo info;
+		info.pos = pos;
+		info.size_factor = LoadItemQueueItem::sizeFactorForAABBWS(aabb_ws_longest_len, /*importance_factor=*/1.f);
+		if(ob_uid.valid())
+		{
+			info.using_objects.using_object_uids.push_back(ob_uid);
+			this->loading_texture_URL_to_world_ob_UID_map[texture_url].insert(ob_uid); // As above.
+		}
+		else
+			info.used_by_other = true;
+
+		startDownloadingResource(texture_url, pos_ws, aabb_ws_longest_len, info); // Once downloaded, the texture is loaded, as it is needed.
+	}
+
+	return nullptr;
+}
+
+
 // For particle emitter objects, the emitter is at the object's position, and the velocity is in object space, so it turns with the object.
 // The acceleration from gravity and buoyancy stays vertical in world space.
-static ParticleEmitterSettings makeObjectEmitterSettings(const ParticleParams& params, const Vec3d& pos, const Quatf& rot)
+static ParticleEmitterSettings makeObjectEmitterSettings(const ParticleParams& params, const Vec3d& pos, const Quatf& rot, const Reference<OpenGLTexture>& texture)
 {
 	ParticleEmitterSettings settings = LuaScriptParticles::makeEmitterSettings(params, pos, /*burst=*/false);
 	settings.initial_vel_ws = rot.rotateVector(settings.initial_vel_ws);
+	settings.texture = texture;
 	return settings;
 }
 
@@ -5040,13 +5083,28 @@ void GUIClient::addParticleEmitterForObject(WorldObject& ob)
 		return;
 
 	const ParticleParams& params = ob.particle_params->params;
-	ob.particle_emitter = opengl_engine->getParticleRenderer().addEmitter(makeObjectEmitterSettings(params, ob.pos, Quatf::fromAxisAndAngle(normalise(ob.axis), ob.angle)));
+	const Reference<OpenGLTexture> texture = getOrStartLoadingParticleTexture(params.texture_url, ob.pos, ob.uid);
+	ob.particle_emitter = opengl_engine->getParticleRenderer().addEmitter(makeObjectEmitterSettings(params, ob.pos, Quatf::fromAxisAndAngle(normalise(ob.axis), ob.angle), texture));
 }
 
 
 void GUIClient::updateParticleEmitterForObject(WorldObject& ob)
 {
-	updateParticleEmitterForObject(ob, ob.pos, Quatf::fromAxisAndAngle(normalise(ob.axis), ob.angle));
+	if(ob.particle_emitter.isNull())
+		return;
+
+	if(ob.particle_params.isNull() || (ob.particle_params->params.num_particles != ob.particle_emitter->settings.num_particles))
+	{
+		// The params were removed, or num_particles changed, which ParticleRenderer can't change on an existing emitter, so re-add the emitter.
+		removeParticleEmitterForObject(ob);
+		addParticleEmitterForObject(ob);
+	}
+	else
+	{
+		const ParticleParams& params = ob.particle_params->params;
+		const Reference<OpenGLTexture> texture = getOrStartLoadingParticleTexture(params.texture_url, ob.pos, ob.uid);
+		opengl_engine->getParticleRenderer().updateEmitter(*ob.particle_emitter, makeObjectEmitterSettings(params, ob.pos, Quatf::fromAxisAndAngle(normalise(ob.axis), ob.angle), texture));
+	}
 }
 
 
@@ -5062,7 +5120,11 @@ void GUIClient::updateParticleEmitterForObject(WorldObject& ob, const Vec3d& pos
 		addParticleEmitterForObject(ob);
 	}
 	else
-		opengl_engine->getParticleRenderer().updateEmitter(*ob.particle_emitter, makeObjectEmitterSettings(ob.particle_params->params, pos, rot));
+	{
+		// Keeps the emitter's current texture: this is called every frame for a moving object, so doesn't look the texture up.  updateParticleEmitterForObject(ob) does.
+		const Reference<OpenGLTexture> texture = ob.particle_emitter->settings.texture;
+		opengl_engine->getParticleRenderer().updateEmitter(*ob.particle_emitter, makeObjectEmitterSettings(ob.particle_params->params, pos, rot, texture));
+	}
 }
 
 
@@ -5289,6 +5351,8 @@ void GUIClient::handleUploadedTexture(const OpenGLTextureKey& path, const URLStr
 		{
 			ZoneScopedN("Assign to objects");
 
+			SmallVector<WorldObject*, 4> waiting_emitter_obs;
+
 			auto res = this->loading_texture_URL_to_world_ob_UID_map.find(URL);
 			if(res != this->loading_texture_URL_to_world_ob_UID_map.end())
 			{
@@ -5301,11 +5365,22 @@ void GUIClient::handleUploadedTexture(const OpenGLTextureKey& path, const URLStr
 					{
 						WorldObject* ob = res2.getValue().ptr();
 						assignLoadedOpenGLTexturesToMats(ob);
+
+						if(ob->object_type == WorldObject::ObjectType_ParticleEmitter)
+							waiting_emitter_obs.push_back(ob);
 					}
 				}
 				loading_texture_URL_to_world_ob_UID_map.erase(res); // Now that this texture has been loaded, remove from map
 			}
+
+			// Give particle emitters their texture, if this is it.  Done after the erase, as updating an emitter can add to loading_texture_URL_to_world_ob_UID_map, invalidating res.
+			for(size_t i=0; i<waiting_emitter_obs.size(); ++i)
+				updateParticleEmitterForObject(*waiting_emitter_obs[i]);
 		}
+
+		// Give the precipitation emitter its texture, if this is it.
+		if(precipitation_emitter && (URL == connected_world_settings.precipitation_particle_params.texture_url))
+			updatePrecipitationEmitter();
 
 		//---------------------------- Assign to avatars ----------------------------
 		{
@@ -17870,6 +17945,7 @@ void GUIClient::updatePrecipitationEmitter()
 
 	ParticleEmitterSettings emitter_settings = LuaScriptParticles::makeEmitterSettings(connected_world_settings.precipitation_particle_params, cam_controller.getPosition(), /*burst=*/false);
 	emitter_settings.wrap = true; // Keep the camera surrounded by particles as it moves.
+	emitter_settings.texture = getOrStartLoadingParticleTexture(connected_world_settings.precipitation_particle_params.texture_url, cam_controller.getPosition(), /*ob_uid=*/UID::invalidUID());
 
 	// ParticleRenderer can't change num_particles on an existing emitter, so re-add the emitter if it changed.
 	if(precipitation_emitter && (precipitation_emitter->settings.num_particles != emitter_settings.num_particles))

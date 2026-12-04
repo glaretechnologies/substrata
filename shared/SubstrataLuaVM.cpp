@@ -141,6 +141,7 @@ static StringAtom string_atoms[] =
 	StringAtom({"end_emission_colour",		Atom_end_emission_colour,		}),
 	StringAtom({"start_luminance",			Atom_start_luminance,			}),
 	StringAtom({"end_luminance",			Atom_end_luminance,				}),
+	StringAtom({"texture_url",				Atom_texture_url,				}),
 };
 
 

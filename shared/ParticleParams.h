@@ -6,12 +6,14 @@ Copyright Glare Technologies Limited 2026 -
 #pragma once
 
 
+#include "URLString.h"
 #include <utils/ThreadSafeRefCounted.h>
 #include <maths/vec3.h>
 #include <utils/string_view.h>
 #include <string>
 class RandomAccessOutStream;
 class RandomAccessInStream;
+class ResourceManager;
 namespace pugi { class xml_node; }
 
 
@@ -56,6 +58,9 @@ struct ParticleParams
 
 	std::string serialiseToJSON() const; // Serialise to a compact JSON object (mirrors serialiseToXML).
 
+	// If texture_url is a path to a local file, replaces it with the URL of that file as a resource, as WorldMaterial::convertLocalPathsToURLS() does.
+	void convertLocalPathsToURLS(ResourceManager& resource_manager);
+
 	// World-space vertical acceleration of a particle in m/s^2, from gravity and buoyancy.
 	float verticalAcceleration() const { return 9.81f * (buoyancy - 1.f); }
 
@@ -77,6 +82,11 @@ struct ParticleParams
 	float start_alpha, end_alpha;
 	Vec3f start_emission_colour, end_emission_colour;
 	float start_luminance, end_luminance;
+
+	// If non-empty, the URL of an image each particle is drawn as, instead of a soft round blob.  The image's alpha gives the
+	// particle's shape, and its colour multiplies the albedo and the emission colour.  Clients that haven't loaded the image yet
+	// draw blobs until they have.
+	URLString texture_url;
 };
 
 

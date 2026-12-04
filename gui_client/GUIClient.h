@@ -496,6 +496,10 @@ public:
 	void updateParticleEmitterForObject(WorldObject& ob); // Passes the object's current transform and particle_params to its emitter.  Does nothing if the object has no emitter.
 	void updateParticleEmitterForObject(WorldObject& ob, const Vec3d& pos, const Quatf& rot); // As above, with the object at pos with rotation rot, e.g. an interpolated transform.
 	void removeParticleEmitterForObject(WorldObject& ob); // Does nothing if the object has no emitter.
+
+	// Returns the texture for a particle texture URL if it is loaded.  Otherwise starts downloading or loading it, and returns null.  Returns null for an empty or invalid URL.
+	// If ob_uid is valid, it is the particle emitter object using the texture, whose emitter is given the texture once it has loaded.
+	Reference<OpenGLTexture> getOrStartLoadingParticleTexture(const URLString& texture_url, const Vec3d& pos, const UID& ob_uid);
 	void recreateTextGraphicsAndPhysicsObs(WorldObject* ob);
 
 	void swapInLoadedLODChunkGraphics(LODChunk* chunk) REQUIRES(world_state->mutex);

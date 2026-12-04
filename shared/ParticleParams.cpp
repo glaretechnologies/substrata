@@ -6,7 +6,11 @@ Copyright Glare Technologies Limited 2026 -
 #include "ParticleParams.h"
 
 
+#include "ResourceManager.h"
+#include "WorldObject.h"
 #include <utils/Exception.h>
+#include <utils/FileChecksum.h>
+#include <utils/FileUtils.h>
 #include <utils/RandomAccessInStream.h>
 #include <utils/RandomAccessOutStream.h>
 #include <utils/StringUtils.h>
@@ -61,7 +65,8 @@ bool ParticleParams::operator == (const ParticleParams& other) const
 		start_emission_colour == other.start_emission_colour &&
 		end_emission_colour   == other.end_emission_colour &&
 		start_luminance       == other.start_luminance &&
-		end_luminance         == other.end_luminance;
+		end_luminance         == other.end_luminance &&
+		texture_url           == other.texture_url;
 }
 
 
@@ -106,7 +111,7 @@ void ParticleParams::clampToRanges(string_view error_prefix, int max_num_particl
 }
 
 
-static const uint32 PARTICLE_PARAMS_SERIALISATION_VERSION = 1;
+static const uint32 PARTICLE_PARAMS_SERIALISATION_VERSION = 2; // Version 2 added texture_url.
 
 
 void ParticleParams::writeToStream(RandomAccessOutStream& stream) const
@@ -136,6 +141,7 @@ void ParticleParams::writeToStream(RandomAccessOutStream& stream) const
 	::writeToStream(end_emission_colour, stream);
 	stream.writeFloat(start_luminance);
 	stream.writeFloat(end_luminance);
+	stream.writeStringLengthFirst(texture_url);
 
 	// Go back and write size of buffer to buffer size field
 	const uint32 buffer_size = (uint32)(stream.getWriteIndex() - initial_write_index);
@@ -147,7 +153,7 @@ void ParticleParams::readFromStream(RandomAccessInStream& stream, int max_num_pa
 {
 	const size_t initial_read_index = stream.getReadIndex();
 
-	/*const uint32 version =*/ stream.readUInt32(); // Later versions only add fields at the end, which the length prefix lets us skip.
+	const uint32 version = stream.readUInt32(); // Later versions only add fields at the end, which the length prefix lets us skip.
 	const uint32 buffer_size = stream.readUInt32();
 	if(buffer_size < 8 || buffer_size > 65536)
 		throw glare::Exception("ParticleParams::readFromStream: invalid buffer_size " + toString(buffer_size));
@@ -170,6 +176,10 @@ void ParticleParams::readFromStream(RandomAccessInStream& stream, int max_num_pa
 	end_emission_colour = readVec3FromStream<float>(stream);
 	start_luminance = stream.readFloat();
 	end_luminance = stream.readFloat();
+	if(version >= 2)
+		texture_url = stream.readStringLengthFirst(WorldObject::MAX_URL_SIZE);
+	else
+		texture_url.clear();
 
 	// Discard any remaining unread data, from fields added in later versions.
 	const size_t read_B = stream.getReadIndex() - initial_read_index; // Number of bytes we have read so far
@@ -204,6 +214,8 @@ std::string ParticleParams::serialiseToXML(int tab_depth) const
 	XMLWriteUtils::writeVec3ToXML (s, "end_emission_colour",   end_emission_colour,   tab_depth + 1);
 	XMLWriteUtils::writeFloatToXML(s, "start_luminance",       start_luminance,       tab_depth + 1);
 	XMLWriteUtils::writeFloatToXML(s, "end_luminance",         end_luminance,         tab_depth + 1);
+	if(!texture_url.empty())
+		XMLWriteUtils::writeStringElemToXML(s, "texture_url",  texture_url,           tab_depth + 1);
 
 	s += std::string(tab_depth, '\t') + "</particle_params>\n";
 	return s;
@@ -232,6 +244,7 @@ ParticleParams ParticleParams::loadFromXMLElem(pugi::xml_node elem)
 	p.end_emission_colour   = XMLParseUtils::parseVec3fWithDefault(elem, "end_emission_colour",   d.end_emission_colour);
 	p.start_luminance       = XMLParseUtils::parseFloatWithDefault(elem, "start_luminance",       d.start_luminance);
 	p.end_luminance         = XMLParseUtils::parseFloatWithDefault(elem, "end_luminance",         d.end_luminance);
+	p.texture_url           = XMLParseUtils::parseStringWithDefault(elem, "texture_url",          "");
 
 	p.clampToRanges("ParticleParams XML");
 	return p;
@@ -262,7 +275,15 @@ std::string ParticleParams::serialiseToJSON() const
 	JSONWriteUtils::writeVec3ToJSON (s, "end_emission_colour",   end_emission_colour);
 	JSONWriteUtils::writeFloatToJSON(s, "start_luminance",       start_luminance);
 	JSONWriteUtils::writeFloatToJSON(s, "end_luminance",         end_luminance);
+	JSONWriteUtils::writeStringToJSON(s, "texture_url",          texture_url);
 
 	s.back() = '}'; // Replace the trailing comma.
 	return s;
+}
+
+
+void ParticleParams::convertLocalPathsToURLS(ResourceManager& resource_manager)
+{
+	if(!texture_url.empty() && FileUtils::fileExists(texture_url)) // If the URL is a local path:
+		texture_url = resource_manager.URLForPathAndHash(toStdString(texture_url), FileChecksum::fileChecksum(texture_url));
 }

@@ -8,6 +8,7 @@ Copyright Glare Technologies Limited 2026 -
 
 #include "../shared/ParticleParams.h"
 #include "../qt/SignalBlocker.h"
+#include "../qt/QtUtils.h"
 #include <maths/mathstypes.h>
 #include <QtWidgets/QColorDialog>
 #include <QtGui/QImage>
@@ -37,6 +38,7 @@ ParticleParamsEditor::ParticleParamsEditor(QWidget* parent)
 	connect(this->endAlphaRealControl,			SIGNAL(valueChanged(double)),	this, SIGNAL(paramsChanged()));
 	connect(this->startLuminanceDoubleSpinBox,	SIGNAL(valueChanged(double)),	this, SIGNAL(paramsChanged()));
 	connect(this->endLuminanceDoubleSpinBox,	SIGNAL(valueChanged(double)),	this, SIGNAL(paramsChanged()));
+	connect(this->textureFileSelectWidget,		SIGNAL(filenameChanged(QString&)),	this, SIGNAL(paramsChanged()));
 
 	setFromParams(ParticleParams());
 }
@@ -65,6 +67,10 @@ void ParticleParamsEditor::setFromParams(const ParticleParams& p)
 	SignalBlocker::setValue(this->endAlphaRealControl,			p.end_alpha);
 	SignalBlocker::setValue(this->startLuminanceDoubleSpinBox,	p.start_luminance);
 	SignalBlocker::setValue(this->endLuminanceDoubleSpinBox,	p.end_luminance);
+	{
+		QSignalBlocker blocker(this->textureFileSelectWidget);
+		this->textureFileSelectWidget->setFilename(QtUtils::toQString(p.texture_url));
+	}
 
 	this->start_albedo			= p.start_albedo;
 	this->end_albedo			= p.end_albedo;
@@ -94,6 +100,7 @@ void ParticleParamsEditor::toParams(ParticleParams& p_out)
 	p_out.end_emission_colour	= this->end_emission_colour;
 	p_out.start_luminance	= (float)this->startLuminanceDoubleSpinBox->value();
 	p_out.end_luminance		= (float)this->endLuminanceDoubleSpinBox->value();
+	p_out.texture_url		= QtUtils::toIndString(this->textureFileSelectWidget->filename()); // May be a local path, which the caller converts to a URL when uploading.
 }
 
 
@@ -123,6 +130,7 @@ void ParticleParamsEditor::setControlsEditable(bool editable_)
 	this->endAlphaRealControl->setReadOnly(!editable);
 	this->startLuminanceDoubleSpinBox->setReadOnly(!editable);
 	this->endLuminanceDoubleSpinBox->setReadOnly(!editable);
+	this->textureFileSelectWidget->setReadOnly(!editable);
 	// The colour buttons stay enabled so the colours can still be seen, but pickColour() doesn't open the colour dialog if !editable.
 }
 

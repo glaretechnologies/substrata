@@ -106,4 +106,5 @@ enum StringAtomEnum
 	Atom_end_emission_colour,
 	Atom_start_luminance,
 	Atom_end_luminance,
+	Atom_texture_url,
 };

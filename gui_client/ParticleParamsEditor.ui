@@ -550,9 +550,31 @@
      </property>
     </widget>
    </item>
+   <item row="18" column="0">
+    <widget class="QLabel" name="textureLabel">
+     <property name="toolTip">
+      <string>Optional image drawn on each particle.  Its alpha is the particle's opacity, and its colour multiplies the albedo and emission colours.  Leave empty for soft round particles</string>
+     </property>
+     <property name="text">
+      <string>Texture</string>
+     </property>
+    </widget>
+   </item>
+   <item row="18" column="1">
+    <widget class="FileSelectWidget" name="textureFileSelectWidget">
+     <property name="toolTip">
+      <string>Optional image drawn on each particle.  Its alpha is the particle's opacity, and its colour multiplies the albedo and emission colours.  Leave empty for soft round particles</string>
+     </property>
+    </widget>
+   </item>
   </layout>
  </widget>
  <customwidgets>
+  <customwidget>
+   <class>FileSelectWidget</class>
+   <extends>QLineEdit</extends>
+   <header>../qt/FileSelectWidget.h</header>
+  </customwidget>
   <customwidget>
    <class>IndigoDoubleSpinBox</class>
    <extends>QDoubleSpinBox</extends>

@@ -130,7 +130,18 @@ void LuaScriptParticles::emitBurst(SubstrataLuaScript* sub_lua_script, const Par
 	if(totalParticleLimitReached(sub_lua_script, params.num_particles, "emitParticles()"))
 		return;
 
-	bursts.push_back(renderer().addEmitter(makeEmitterSettings(params, burst_pos, /*burst=*/true))); // ParticleRenderer removes the burst when its particles have died.
+	addBurst(params, burst_pos);
+}
+
+
+void LuaScriptParticles::addBurst(const ParticleParams& params, const Vec3d& pos)
+{
+	ParticleEmitterSettings settings = makeEmitterSettings(params, pos, /*burst=*/true);
+
+	// A burst is short-lived, so if its texture isn't loaded yet, it is drawn without it rather than waiting.  Later bursts get the texture once it has loaded.
+	settings.texture = gui_client->getOrStartLoadingParticleTexture(params.texture_url, pos, /*ob_uid=*/UID::invalidUID());
+
+	bursts.push_back(renderer().addEmitter(settings)); // ParticleRenderer removes the burst when its particles have died.
 }
 
 
@@ -144,7 +155,7 @@ void LuaScriptParticles::emitBurstFromServer(const ParticleParams& params, const
 	if(totalParticleLimitReached(params.num_particles))
 		return;
 
-	bursts.push_back(renderer().addEmitter(makeEmitterSettings(params, burst_pos, /*burst=*/true))); // ParticleRenderer removes the burst when its particles have died.
+	addBurst(params, burst_pos);
 }
 
 

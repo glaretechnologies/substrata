@@ -145,6 +145,9 @@ void WorldSettings::getDependencyURLSet(std::set<DependencyURL>& URLs_out)
 	for(int i=0; i<4; ++i)
 		if(!terrain_spec.detail_normal_map_URLs[i].empty())
 			URLs_out.insert(DependencyURL(terrain_spec.detail_normal_map_URLs[i]));
+
+	if(!precipitation_particle_params.texture_url.empty())
+		URLs_out.insert(DependencyURL(precipitation_particle_params.texture_url));
 }
 
 

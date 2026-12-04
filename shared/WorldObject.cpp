@@ -305,9 +305,19 @@ void WorldObject::appendDependencyURLs(int ob_lod_level, const GetDependencyOpti
 	if(!audio_source_url.empty())
 		URLs_out.push_back(DependencyURL(URLString(audio_source_url, glare::STLArenaAllocator<char>(options.allocator))));
 
+	appendParticleTextureDependencyURL(options, URLs_out);
+
 	// Parse "--@resource URL" dependencies from Lua scripts.  TODO: cache them if the parsing is too slow.
 	if(!script.empty())
 		SubstrataLuaScript::appendScriptResourceURLs(script, options.allocator, URLs_out);
+}
+
+
+// Particle textures have no LOD levels, so this is the same for every level.
+void WorldObject::appendParticleTextureDependencyURL(const GetDependencyOptions& options, DependencyURLVector& URLs_out) const
+{
+	if((object_type == ObjectType_ParticleEmitter) && particle_params.nonNull() && !particle_params->params.texture_url.empty())
+		URLs_out.push_back(DependencyURL(URLString(particle_params->params.texture_url, glare::STLArenaAllocator<char>(options.allocator))));
 }
 
 
@@ -339,6 +349,8 @@ void WorldObject::appendDependencyURLsForAllLODLevels(const GetDependencyOptions
 	if(!audio_source_url.empty())
 		URLs_out.push_back(DependencyURL(URLString(audio_source_url, glare::STLArenaAllocator<char>(options.allocator))));
 
+	appendParticleTextureDependencyURL(options, URLs_out);
+
 	// Parse "--@resource URL" dependencies from Lua scripts.  TODO: cache them if the parsing is too slow.
 	if(!script.empty())
 		SubstrataLuaScript::appendScriptResourceURLs(script, options.allocator, URLs_out);
@@ -368,6 +380,8 @@ void WorldObject::appendDependencyURLsBaseLevel(const GetDependencyOptions& opti
 
 	if(!audio_source_url.empty())
 		URLs_out.push_back(DependencyURL(audio_source_url));
+
+	appendParticleTextureDependencyURL(options, URLs_out);
 
 	// Parse "--@resource URL" dependencies from Lua scripts.  TODO: cache them if the parsing is too slow.
 	if(!script.empty())
@@ -424,6 +438,15 @@ void WorldObject::convertLocalPathsToURLS(ResourceManager& resource_manager)
 
 	if(FileUtils::fileExists(this->audio_source_url)) // If the URL is a local path:
 		this->audio_source_url = resource_manager.URLForPathAndHash(toStdString(this->audio_source_url), FileChecksum::fileChecksum(this->audio_source_url));
+
+	if(particle_params.nonNull() && !particle_params->params.texture_url.empty() && FileUtils::fileExists(particle_params->params.texture_url)) // If the particle texture URL is a local path:
+	{
+		// particle_params may be shared with other holders, so make a new one rather than changing it in place.
+		Reference<SharedParticleParams> new_params = new SharedParticleParams();
+		new_params->params = particle_params->params;
+		new_params->params.convertLocalPathsToURLS(resource_manager);
+		particle_params = new_params;
+	}
 }
 
 

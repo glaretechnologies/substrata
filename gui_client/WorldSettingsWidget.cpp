@@ -211,6 +211,7 @@ void WorldSettingsWidget::toWorldSettings(WorldSettings& world_settings_out)
 	if(precipitationEnabledCheckBox->isChecked())
 		BitUtils::setBit(world_settings_out.flags, WorldSettings::PRECIPITATION_ENABLED_FLAG);
 	precipitationParticleParamsEditor->toParams(world_settings_out.precipitation_particle_params);
+	world_settings_out.precipitation_particle_params.texture_url = getURLForFileSelectWidget(precipitationParticleParamsEditor->textureFileSelectWidget); // Copies a local file into the resource dir, and converts the path to a URL.
 }
 
 

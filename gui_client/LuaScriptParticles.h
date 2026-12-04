@@ -60,6 +60,7 @@ public:
 	void think();
 
 	// Converts params to the ParticleRenderer's settings for an emitter at pos.  Also used for particle emitter objects, see GUIClient::updateParticleEmitterForObject().
+	// Leaves the texture null: the caller sets it, as it may need loading first - see GUIClient::getOrStartLoadingParticleTexture().
 	static ParticleEmitterSettings makeEmitterSettings(const ParticleParams& params, const Vec3d& pos, bool burst);
 
 private:
@@ -67,6 +68,7 @@ private:
 	bool totalParticleLimitReached(int num_new_particles);
 	bool totalParticleLimitReached(SubstrataLuaScript* sub_lua_script, int num_new_particles, const char* func_name); // Prints a warning if the limit is reached.
 	bool getAttachedPos(UID ob_uid, const Vec3f& offset, WorldStateLock& world_state_lock, Vec3d& pos_out); // Returns false if the object doesn't exist.
+	void addBurst(const ParticleParams& params, const Vec3d& pos); // Adds a burst emitter at pos, with its texture if that has loaded.
 
 	GUIClient* gui_client;
 	std::vector<Reference<ParticleEmitter>> bursts; // Bursts that may still be running.
