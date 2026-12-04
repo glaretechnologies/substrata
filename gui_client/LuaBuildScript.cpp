@@ -692,9 +692,42 @@ static int createObject(lua_State* state)
 
 		WorldObjectRef ob = new WorldObject();
 
+		// Object type.  Generic objects (the default) and gear items get their bounds from their model; the other types have fixed bounds.
+		// Voxel groups, splats, groups and particle emitters need data this function can't take, so aren't allowed.
+		{
+			std::string type_str = LuaUtils::getTableStringFieldWithEmptyDefault(state, table_index, "object_type");
+			if(type_str.empty())
+				type_str = "generic";
+			try
+			{
+				ob->object_type = WorldObject::objectTypeForString(type_str);
+			}
+			catch(glare::Exception&)
+			{
+				throw glare::Exception("createObject(): unknown object_type '" + type_str.substr(0, 100) + "'.");
+			}
+
+			switch(ob->object_type)
+			{
+			case WorldObject::ObjectType_Generic:
+			case WorldObject::ObjectType_GearItem:
+			case WorldObject::ObjectType_Hypercard:
+			case WorldObject::ObjectType_Spotlight:
+			case WorldObject::ObjectType_WebView:
+			case WorldObject::ObjectType_Video:
+			case WorldObject::ObjectType_Text:
+			case WorldObject::ObjectType_Portal:
+			case WorldObject::ObjectType_Seat:
+				break;
+			default:
+				throw glare::Exception("createObject(): object_type '" + type_str + "' can't be made with createObject().");
+			}
+		}
+		const bool uses_model = (ob->object_type == WorldObject::ObjectType_Generic) || (ob->object_type == WorldObject::ObjectType_GearItem);
+
 		ob->model_url = getCheckedURLField(state, table_index, "model_url");
-		if(ob->model_url.empty())
-			throw glare::Exception("createObject(): 'model_url' is required.");
+		if(uses_model && ob->model_url.empty())
+			throw glare::Exception("createObject(): 'model_url' is required for this object_type.");
 
 		ob->pos   = LuaUtils::getTableVec3dField(state, table_index, "pos");
 		ob->axis  = LuaUtils::getTableVec3fFieldWithDefault(state, table_index, "axis", Vec3f(0,0,1));
@@ -774,11 +807,35 @@ static int createObject(lua_State* state)
 		if(!context->gui_client || context->gui_client->client_thread.isNull() || !context->builder_state)
 			throw glare::Exception("createObject(): not connected to a server.");
 
-		const BuildModelInfo& model_info = getModelInfo(context, ob->model_url);
+		size_t num_tris = 0, num_verts = 0;
+		if(uses_model)
+		{
+			const BuildModelInfo& model_info = getModelInfo(context, ob->model_url);
 
-		ob->setAABBOS(model_info.aabb_os);
-		ob->max_model_lod_level = (model_info.num_verts <= 4 * 6) ? 0 : 2; // Don't generate LOD versions of a very small model.
-		BitUtils::setOrZeroBit(ob->flags, WorldObject::MIN_MODEL_LOD_LEVEL_IS_NEGATIVE_1, model_info.num_tris > WorldObject::MIN_MODEL_LOD_LEVEL_NEG_1_TRI_THRESHOLD);
+			ob->setAABBOS(model_info.aabb_os);
+			ob->max_model_lod_level = (model_info.num_verts <= 4 * 6) ? 0 : 2; // Don't generate LOD versions of a very small model.
+			BitUtils::setOrZeroBit(ob->flags, WorldObject::MIN_MODEL_LOD_LEVEL_IS_NEGATIVE_1, model_info.num_tris > WorldObject::MIN_MODEL_LOD_LEVEL_NEG_1_TRI_THRESHOLD);
+			num_tris  = model_info.num_tris;
+			num_verts = model_info.num_verts;
+		}
+		else
+		{
+			switch(ob->object_type)
+			{
+			case WorldObject::ObjectType_Hypercard: ob->setAABBOS(WorldObject::getHypercardAABBos()); break;
+			case WorldObject::ObjectType_Spotlight:
+				ob->setAABBOS(WorldObject::getSpotlightAABBos());
+				ob->type_data.spotlight_data.cone_start_angle = 0.317560429291521f; // = std::acos(0.95f), as for spotlights made in the client
+				ob->type_data.spotlight_data.cone_end_angle   = 0.451026811796262f; // = std::acos(0.9f)
+				break;
+			case WorldObject::ObjectType_WebView:   ob->setAABBOS(WorldObject::getWebViewAABBos()); break;
+			case WorldObject::ObjectType_Video:     ob->setAABBOS(WorldObject::getVideoAABBos()); break;
+			case WorldObject::ObjectType_Text:      ob->setAABBOS(WorldObject::getTextAABBos()); break; // Approximate: the real bounds depend on the text.
+			case WorldObject::ObjectType_Portal:    ob->setAABBOS(WorldObject::getPortalAABBos()); break;
+			case WorldObject::ObjectType_Seat:      ob->setAABBOS(WorldObject::getSeatAABBos()); break;
+			default: break;
+			}
+		}
 
 		// The group object of a group with nothing in it goes at this object's position.  Done after the checks above, so a call that fails
 		// doesn't leave a group object behind at a position nothing ended up at.
@@ -807,8 +864,8 @@ static int createObject(lua_State* state)
 		context->end_create_token = create_token + 1;
 
 		context->num_objects_created++;
-		context->num_tris_created  += model_info.num_tris;
-		context->num_verts_created += model_info.num_verts;
+		context->num_tris_created  += num_tris;
+		context->num_verts_created += num_verts;
 
 		return 0; // Number of results
 	}
