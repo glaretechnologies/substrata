@@ -152,7 +152,7 @@ struct TerrainNode : public RefCounted
 };
 
 
-class TerrainSystem : public RefCounted
+class TerrainSystem : public TerrainZQueryHandler, public RefCounted
 {
 public:
 	GLARE_ALIGNED_16_NEW_DELETE
@@ -190,6 +190,9 @@ public:
 	Colour4f evalTerrainMask(float p_x, float p_y) const;
 	float evalTreeMask(float p_x, float p_y) const; // Return value >= 0.5: tree allowed
 	float evalTerrainHeight(float p_x, float p_y, float quad_w) const;
+
+
+	virtual float getMinTerrainZForRegion(float x, float y, float region_w) const override;
 
 	// Returns false if the maps evalTerrainHeight() reads at (p_x, p_y) are specified but haven't been loaded yet, in which case it would
 	// return the default terrain height, or a height without the mask-based detail, rather than the height the terrain will have.

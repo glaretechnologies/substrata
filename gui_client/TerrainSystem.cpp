@@ -435,6 +435,8 @@ void TerrainSystem::init(const TerrainPathSpec& spec_, const std::string& base_d
 
 
 	terrain_scattering.init(base_dir_path, this, opengl_engine_, physics_world, biome_manager_, campos, bump_allocator);
+
+	opengl_engine_->getCurrentScene()->terrain_z_query_handler = this;
 }
 
 
@@ -572,6 +574,8 @@ void TerrainSystem::removeAllNodeDataForSubtree(TerrainNode* node)
 
 void TerrainSystem::shutdown()
 {
+	opengl_engine->getCurrentScene()->terrain_z_query_handler = nullptr;
+ 
 	// Wait for any MakeTerrainChunkTasks to finish, since they have pointers to this object
 	const int max_num_wait_iters = 10000;
 	int z = 0;
@@ -997,6 +1001,39 @@ float TerrainSystem::evalTerrainHeight(float p_x, float p_y, float quad_w) const
 
 	return -300 + seaside_factor * 300 + centre_flatten_factor * myMax(0.f, fbm_val - 0.2f) * 600;
 #endif
+}
+
+
+static float getMinTerrainZForRegionInSubtree(TerrainNode* cur, const js::AABBox& query_aabb)
+{
+	if(cur->children[0].isNull()) // If cur is a leaf node:
+		return cur->aabb.min_[2];
+
+	float min_child_z = 1.0e10f;
+	for(int i=0; i<4; ++i)
+	{
+		TerrainNode* child = cur->children[i].ptr();
+		// If the region overlaps with the child, traverse to it
+		if(child->aabb.intersectsAABB(query_aabb))
+		{
+			const float child_z = getMinTerrainZForRegionInSubtree(child, query_aabb);
+			min_child_z = myMin(min_child_z, child_z);
+		}
+	}
+
+	// If query_aabb intersected a child and we got a valid min_child_z, return it, otherwise return a large magnitude negative number.
+	return (min_child_z != 1.0e10f) ? min_child_z : -1.0e10f;
+}
+
+
+float TerrainSystem::getMinTerrainZForRegion(float x, float y, float region_w) const
+{
+	const js::AABBox query_aabb(Vec4f(x, y, -1.0e10f, 1.f), Vec4f(x + region_w, y + region_w, 1.0e10f, 1.f));
+
+	if(root_node)
+		return getMinTerrainZForRegionInSubtree(root_node.ptr(), query_aabb);
+	else
+		return -1.0e10f;
 }
 
 
@@ -1830,6 +1867,12 @@ void TerrainSystem::handleCompletedMakeChunkTask(const TerrainChunkGeneratedMsg&
 						insertPendingMeshesForSubtree(cur);
 					}
 
+					// Compute AABB of cur (an interior node) from its fully built children.
+					js::AABBox cur_aabb = cur->children[0]->aabb;
+					for(int i=1; i<4; ++i)
+						cur_aabb.enlargeToHoldAABBox(cur->children[i]->aabb);
+
+					cur->aabb = cur_aabb;
 					cur->subtree_built = true;
 				}
 

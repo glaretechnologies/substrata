@@ -73,6 +73,10 @@ void ImGUIDrawing::drawWindows(double last_timerEvent_CPU_work_elapsed, double l
 			if(ImGui::Combo("shadow map details", &cur_shadow_map_detail_index, shadow_map_detail_levels, staticArrayNumElems(shadow_map_detail_levels)))
 				gui_client->opengl_engine->setShadowMappingDetail((OpenGLEngineSettings::ShadowMappingDetail)cur_shadow_map_detail_index);
 
+			if(ImGui::Button("show shadow mapping AABBs"))
+				gui_client->opengl_engine->showShadowMappingDebugAABBs();
+
+
 			const char** names      = gui_client->opengl_engine->getDebugPassViewNames();
 			const size_t names_size = gui_client->opengl_engine->getDebugPassViewNamesSize();
 
