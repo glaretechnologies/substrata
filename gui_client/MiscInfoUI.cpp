@@ -31,14 +31,14 @@ void MiscInfoUI::create(GUIClient* gui_client_, GLUIRef gl_ui_)
 	GLUITextButton::CreateArgs login_args;
 	login_args.tooltip = "Log in to an existing user account";
 	login_args.font_size_px = 12;
-	login_button = new GLUITextButton(*gl_ui_, "Log in", Vec2f(0.f), login_args);
+	login_button = new GLUITextButton(*gl_ui_, "Log in", login_args);
 	login_button->handler = this;
 	gl_ui->addWidget(login_button);
 
 	GLUITextButton::CreateArgs signup_args;
 	signup_args.tooltip = "Create a new user account";
 	signup_args.font_size_px = 12;
-	signup_button = new GLUITextButton(*gl_ui_, "Sign up", Vec2f(0.f), signup_args);
+	signup_button = new GLUITextButton(*gl_ui_, "Sign up", signup_args);
 	signup_button->handler = this;
 	gl_ui->addWidget(signup_button);
 
@@ -143,7 +143,7 @@ void MiscInfoUI::showLoggedInButton(const std::string& username)
 	GLUITextButton::CreateArgs logged_in_button_args;
 	logged_in_button_args.tooltip = "View user account";
 	logged_in_button_args.font_size_px = 12;
-	logged_in_button = new GLUITextButton(*gl_ui, "Logged in as " + username, Vec2f(0.f), logged_in_button_args);
+	logged_in_button = new GLUITextButton(*gl_ui, "Logged in as " + username, logged_in_button_args);
 	logged_in_button->handler = this;
 	gl_ui->addWidget(logged_in_button);
 #endif
