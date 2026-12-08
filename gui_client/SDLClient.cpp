@@ -24,6 +24,7 @@ Copyright Glare Technologies Limited 2024 -
 #include <graphics/TextRenderer.h>
 #include <graphics/EXRDecoder.h>
 #include <opengl/OpenGLEngine.h>
+#include <opengl/TransformGizmo.h>
 #include <opengl/RenderStatsWidget.h>
 #include <opengl/GLMeshBuilding.h>
 #include <indigo/TextureServer.h>
@@ -874,12 +875,14 @@ static bool doing_cam_rotate_mouse_drag = false; // Is the mouse pointer hidden,
 static bool have_received_input = false;
 static bool tried_initialise_audio_engine = false;
 
-// Long-press detection for touch input, which has no right mouse button.  SDL sends touches as left mouse button events, with which == SDL_TOUCH_MOUSEID.
+// Gesture detection for touch input, which has no right mouse button and typically no keyboard.  SDL sends touches as left mouse button events, with which == SDL_TOUCH_MOUSEID.
 // A touch held still for TOUCH_LONG_PRESS_TIME_S is sent to the UI as a right-button press, e.g. to open a context menu.  The rest of that touch is then ignored.
+// A short stationary touch tap on the 3D world (not accepted by UI, not dragged, and shorter than TOUCH_LONG_PRESS_TIME_S) triggers the 'use' action on release (equivalent to pressing E).
 static const double TOUCH_LONG_PRESS_TIME_S = 0.5;
-static const int TOUCH_LONG_PRESS_MAX_MOVE_PX = 10; // A touch that moves further than this from where it started is a drag, not a long-press.
+static const int TOUCH_LONG_PRESS_MAX_MOVE_PX = 10; // A touch that moves further than this from where it started is a drag, not a long-press or tap.
 static bool touch_long_press_pending = false; // True while a touch is down that will become a long-press if held still for long enough.
 static bool touch_long_press_fired = false; // True after the long-press has been sent, until the touch is released.
+static bool touch_tap_use_pending = false; // True while a touch on the 3D world is down that will trigger the 'use' action ('E') if released without dragging or long-pressing.
 static double touch_down_time = 0;
 static Vec2i touch_down_pos(0, 0);
 
@@ -968,6 +971,7 @@ static void doOneMainLoopIter()
 		}
 		else if(e.type == SDL_KEYDOWN)
 		{
+			gui_client->last_input_was_touch = false;
 			if(e.key.keysym.sym == SDLK_F1 || e.key.keysym.sym == SDLK_F2)
 				show_imgui_info_window = !show_imgui_info_window;
 
@@ -1058,14 +1062,18 @@ static void doOneMainLoopIter()
 		}
 		else if(e.type == SDL_MOUSEMOTION)
 		{
+			gui_client->last_input_was_touch = (e.motion.which == SDL_TOUCH_MOUSEID);
 			// conPrint("SDL_MOUSEMOTION, pos: " + Vec2i(e.motion.x, e.motion.y).toString());
 
-			// A touch that moves too far is a drag, so can't become a long-press.
-			if(touch_long_press_pending && (e.motion.which == SDL_TOUCH_MOUSEID))
+			// A touch that moves too far is a drag, so can't become a long-press or a tap.
+			if((touch_long_press_pending || touch_tap_use_pending) && (e.motion.which == SDL_TOUCH_MOUSEID))
 			{
 				const Vec2i delta = Vec2i(e.motion.x, e.motion.y) - touch_down_pos;
 				if(delta.x * delta.x + delta.y * delta.y > TOUCH_LONG_PRESS_MAX_MOVE_PX * TOUCH_LONG_PRESS_MAX_MOVE_PX)
+				{
 					touch_long_press_pending = false;
+					touch_tap_use_pending = false;
+				}
 			}
 
 			const bool ignore_touch_motion = touch_long_press_fired && (e.motion.which == SDL_TOUCH_MOUSEID); // Ignore the rest of a touch after a long-press, e.g. so it doesn't rotate the camera.
@@ -1106,17 +1114,20 @@ static void doOneMainLoopIter()
 		}
 		else if(e.type == SDL_MOUSEBUTTONDOWN)
 		{
+			gui_client->last_input_was_touch = (e.button.which == SDL_TOUCH_MOUSEID);
 			if(!imgui_captures_mouse_ev)
 			{
 				// conPrint("SDL_MOUSEBUTTONDOWN, pos: " + Vec2i(e.button.x, e.button.y).toString() + ", clicks: " + toString(e.button.clicks));
 
 				SDL_GetMouseState(&mouse_move_origin.x, &mouse_move_origin.y);
 
-				// Start timing a possible long-press for a touch.
-				if((e.button.which == SDL_TOUCH_MOUSEID) && (e.button.button == SDL_BUTTON_LEFT) && (e.button.clicks == 1))
+				// Start timing a possible long-press or short tap for a touch.
+				const bool is_touch_single_press = (e.button.which == SDL_TOUCH_MOUSEID) && (e.button.button == SDL_BUTTON_LEFT) && (e.button.clicks == 1);
+				if(is_touch_single_press)
 				{
 					touch_long_press_pending = true;
 					touch_long_press_fired = false;
+					touch_tap_use_pending = false;
 					touch_down_time = Clock::getCurTimeRealSec();
 					touch_down_pos = Vec2i(e.button.x, e.button.y);
 				}
@@ -1129,28 +1140,51 @@ static void doOneMainLoopIter()
 
 				if(e.button.clicks == 1) // Single click:
 				{
+					const bool had_key_focus_widget = gui_client->gl_ui->getKeyboardFocusWidget().nonNull();
+
 					gui_client->mousePressed(mouse_event);
 					if(!mouse_event.accepted)
 					{
 						//conPrint("Entering relative mouse mode to true...");
 						SDL_SetRelativeMouseMode(SDL_TRUE); // Hide mouse cursor and constrain to window and report relative mouse motion.
 						doing_cam_rotate_mouse_drag = true;
+
+						// If this is a touch on the 3D world (not UI, not dismissing a focused widget such as a context menu or text input, and not grabbing a gizmo),
+						// trigger the 'use' action (equivalent to pressing E) if released without dragging or long-pressing.
+						if(is_touch_single_press && !had_key_focus_widget && !(gui_client->transform_gizmo && gui_client->transform_gizmo->isGrabbed()))
+							touch_tap_use_pending = true;
 					}
 				}
 				else if(e.button.clicks >= 2) // Double click (or later click in a multi-click sequence):
 				{
+					if(e.button.which == SDL_TOUCH_MOUSEID)
+					{
+						touch_long_press_pending = false;
+						touch_long_press_fired = false;
+						touch_tap_use_pending = false;
+					}
+
 					gui_client->mouseDoubleClicked(mouse_event);
 				}
 			}
 		}
 		else if(e.type == SDL_MOUSEBUTTONUP)
 		{
+			gui_client->last_input_was_touch = (e.button.which == SDL_TOUCH_MOUSEID);
 			// If this is the end of a touch that was sent as a long-press, release the right button that the long-press pressed, instead of the left button.
 			const bool end_of_touch_long_press = touch_long_press_fired && (e.button.which == SDL_TOUCH_MOUSEID);
+			bool do_touch_tap_use = false;
 			if(e.button.which == SDL_TOUCH_MOUSEID)
 			{
+				if(touch_tap_use_pending && (e.button.button == SDL_BUTTON_LEFT) && ((Clock::getCurTimeRealSec() - touch_down_time) < TOUCH_LONG_PRESS_TIME_S))
+				{
+					const Vec2i delta = Vec2i(e.button.x, e.button.y) - touch_down_pos;
+					if(delta.x * delta.x + delta.y * delta.y <= TOUCH_LONG_PRESS_MAX_MOVE_PX * TOUCH_LONG_PRESS_MAX_MOVE_PX)
+						do_touch_tap_use = true;
+				}
 				touch_long_press_pending = false;
 				touch_long_press_fired = false;
+				touch_tap_use_pending = false;
 			}
 
 			if(!imgui_captures_mouse_ev)
@@ -1168,6 +1202,16 @@ static void doOneMainLoopIter()
 				{
 					SDL_SetRelativeMouseMode(SDL_FALSE);
 					doing_cam_rotate_mouse_drag = false;
+				}
+
+				if(do_touch_tap_use && !mouse_event.accepted)
+				{
+					const double canvas_drawable_pixels_per_css_pixels_y = (double)opengl_engine->getViewPortHeight() / cur_canvas_css_H;
+					const Vec2i use_pos(
+						(int)std::round(e.button.x * canvas_drawable_pixels_per_css_pixels),
+						(int)std::round(e.button.y * canvas_drawable_pixels_per_css_pixels_y)
+					);
+					gui_client->useActionTriggeredAtPos(use_pos);
 				}
 			}
 
@@ -1193,6 +1237,7 @@ static void doOneMainLoopIter()
 	{
 		touch_long_press_pending = false;
 		touch_long_press_fired = true;
+		touch_tap_use_pending = false;
 
 		// Stop any camera rotation drag that the touch started.
 		if(doing_cam_rotate_mouse_drag)

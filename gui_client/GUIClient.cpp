@@ -218,6 +218,7 @@ GUIClient::GUIClient(const std::string& base_dir_path_, const std::string& appda
 	server_has_optimised_meshes(false),
 	server_opt_mesh_version(-1),
 	last_cursor_movement_was_from_mouse(true),
+	last_input_was_touch(false),
 	sent_perform_gesture_without_stop_gesture(false),
 	use_lightmaps(true),
 	cur_loading_model_lod_level(-1),
@@ -15954,7 +15955,7 @@ void GUIClient::updateInfoUIForMousePosition(const Vec2i& cursor_pos, const Vec2
 		bool show_mouseover_info_ui = false;
 		if(results.hit_object)
 		{
-			const string_view use_action_button = cursor_is_mouse_cursor ? "[E]" : "[A} on gamepad";
+			const string_view use_action_prefix = !cursor_is_mouse_cursor ? "Press [A] on gamepad" : (last_input_was_touch ? "Tap" : "Press [E]");
 
 			if(results.hit_object->userdata && results.hit_object->userdata_type == 0) // If we hit an object:
 			{
@@ -15994,8 +15995,7 @@ void GUIClient::updateInfoUIForMousePosition(const Vec2i& cursor_pos, const Vec2
 							else
 							{
 								StackStringBuilder builder(this->stack_allocator);
-								builder.append("Press ");
-								builder.append(use_action_button);
+								builder.append(use_action_prefix);
 								builder.append(" to open ");
 								builder.append(trimmed_URL);
 								ob_info_ui.showMessage(builder.getStringView(), cursor_gl_coords);
@@ -16008,8 +16008,7 @@ void GUIClient::updateInfoUIForMousePosition(const Vec2i& cursor_pos, const Vec2
 					if((ob->object_type == WorldObject::ObjectType_Seat) && seat_sitting_on.isNull() && vehicle_controller_inside.isNull() && !isAvatarSittingOnSeat(*ob))
 					{
 						StackStringBuilder builder(this->stack_allocator);
-						builder.append("Press ");
-						builder.append(use_action_button);
+						builder.append(use_action_prefix);
 						builder.append(" to sit");
 						ob_info_ui.showMessage(builder.getStringView(), cursor_gl_coords);
 						show_mouseover_info_ui = true;
@@ -16018,8 +16017,7 @@ void GUIClient::updateInfoUIForMousePosition(const Vec2i& cursor_pos, const Vec2
 					if(ob->object_type == WorldObject::ObjectType_GearItem)
 					{
 						StackStringBuilder builder(this->stack_allocator);
-						builder.append("Press ");
-						builder.append(use_action_button);
+						builder.append(use_action_prefix);
 						builder.append(" to pick up gear item '");
 						builder.append(ob->getGearItemName());
 						builder.append("'");
@@ -16036,8 +16034,7 @@ void GUIClient::updateInfoUIForMousePosition(const Vec2i& cursor_pos, const Vec2
 						const bool upright = dot(vehicle_up_ws, up_z_up) > 0.5f;
 
 						StackStringBuilder builder(this->stack_allocator);
-						builder.append("Press ");
-						builder.append(use_action_button);
+						builder.append(use_action_prefix);
 						builder.append(" to ");
 						builder.append((upright || !ob->vehicle_script->isRightable()) ? "enter" : "right");
 						builder.append(" vehicle.");
@@ -16048,8 +16045,7 @@ void GUIClient::updateInfoUIForMousePosition(const Vec2i& cursor_pos, const Vec2
 					if(ob->event_handlers && ob->event_handlers->onUserUsedObject_handlers.nonEmpty())
 					{
 						StackStringBuilder builder(this->stack_allocator);
-						builder.append("Press ");
-						builder.append(use_action_button);
+						builder.append(use_action_prefix);
 						builder.append(" to use");
 						ob_info_ui.showMessage(builder.getStringView(), cursor_gl_coords);
 						show_mouseover_info_ui = true;
@@ -16080,8 +16076,7 @@ void GUIClient::updateInfoUIForMousePosition(const Vec2i& cursor_pos, const Vec2
 				if(avatar && !avatar->current_gesture_name.empty())
 				{
 					StackStringBuilder builder(this->stack_allocator);
-					builder.append("Press ");
-					builder.append(use_action_button);
+					builder.append(use_action_prefix);
 					builder.append(" to join gesture");
 					ob_info_ui.showMessage(builder.getStringView(), cursor_gl_coords);
 					show_mouseover_info_ui = true;
@@ -17577,9 +17572,17 @@ static bool keyIsDeleteKey(int keycode)
 }
 
 
-// E.g. 'E' key was pressed, or gamepad X button was pressed.
+// E.g. 'E' key was pressed, or gamepad A button was pressed.
 // if use_mouse_cursor is false, use crosshair as cursor instead.
 void GUIClient::useActionTriggered(bool use_mouse_cursor)
+{
+	const Vec2i widget_pos = use_mouse_cursor ? ui_interface->getMouseCursorWidgetPos() : Vec2i(opengl_engine->getViewPortWidth() / 2, opengl_engine->getViewPortHeight() / 2);
+	useActionTriggeredAtPos(widget_pos);
+}
+
+
+// Use object at the given viewport pixel position (or get up from seat / exit vehicle if currently in one).
+void GUIClient::useActionTriggeredAtPos(const Vec2i& widget_pos)
 {
 	// If we are sitting on a seat, get up from it
 	if(seat_sitting_on)
@@ -17652,11 +17655,9 @@ void GUIClient::useActionTriggered(bool use_mouse_cursor)
 
 		return;
 	}
-	else
+	else if(this->physics_world.nonNull())
 	{
 		WorldStateLock lock(world_state->mutex);
-
-		const Vec2i widget_pos = use_mouse_cursor ? ui_interface->getMouseCursorWidgetPos() : Vec2i(opengl_engine->getViewPortWidth() / 2, opengl_engine->getViewPortHeight() / 2);
 
 		// conPrint("glWidgetKeyPressed: widget_pos: " + toString(widget_pos.x()) + ", " + toString(widget_pos.y()));
 

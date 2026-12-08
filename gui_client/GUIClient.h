@@ -277,6 +277,7 @@ public:
 	void updateGroundPlane();
 	void sendLightmapNeededFlagsSlot();
 	void useActionTriggered(bool use_mouse_cursor); // if use_mouse_cursor is false, use crosshair as cursor instead.
+	void useActionTriggeredAtPos(const Vec2i& widget_pos); // Use object at the given viewport pixel position (or get up from seat / exit vehicle).
 	void loginButtonClicked();
 	void signupButtonClicked();
 	void loggedInButtonClicked();
@@ -1040,6 +1041,7 @@ public:
 	ParcelID cur_in_parcel_id;
 
 	bool last_cursor_movement_was_from_mouse; // as opposed to from gamepad moving crosshair.
+	bool last_input_was_touch;
 
 	bool sent_perform_gesture_without_stop_gesture;
 
