@@ -582,6 +582,9 @@ public:
 	Reference<TextureLoadedThreadMessage> allocTextureLoadedThreadMessage();
 
 	size_t getMaxTextureDim() const { return low_memory_mode ? 1024 : 0; } // 0 = unlimited.
+	int getObjectLODLevel(const WorldObject& ob, const Vec3d& campos) const { return myMax(min_object_lod_level, ob.getLODLevel(campos)); }
+	int getObjectLODLevel(const WorldObject& ob, const Vec4f& campos) const { return myMax(min_object_lod_level, ob.getLODLevel(campos)); }
+	int getObjectLODLevel(const WorldObject& ob, float cam_to_ob_d2) const { return myMax(min_object_lod_level, ob.getLODLevel(cam_to_ob_d2)); }
 
 public:
 	Reference<OpenGLEngine> opengl_engine;
@@ -1080,6 +1083,7 @@ public:
 	Reference<glare::FastPoolAllocator> texture_loaded_msg_allocator; // For TextureLoadedThreadMessage
 
 	bool low_memory_mode; // True on memory-constrained devices (e.g. mobile/iPad web clients), or when forced via ?low_memory=1 / --low_memory. Reduces GPU/CPU memory usage (disables offscreen renderbuffers, lightmaps, etc.).
+	int min_object_lod_level; // Minimum object LOD level to request (-1 normally, 0 in low_memory_mode to avoid downloading 4K LOD -1 textures and meshes).
 	bool use_lightmaps;
 	Timer retry_connection_timer;
 

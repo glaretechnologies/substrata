@@ -649,6 +649,7 @@ int main(int argc, char** argv)
 		gui_client = new GUIClient(base_dir, appdata_path, parsed_args, is_probably_touch_device);
 		gui_client->opengl_engine = opengl_engine;
 		gui_client->low_memory_mode = low_memory_mode;
+		gui_client->min_object_lod_level = low_memory_mode ? 0 : -1;
 
 		// Don't use lightmaps on mobile devices for now, to reduce RAM usage.
 		if(low_memory_mode)

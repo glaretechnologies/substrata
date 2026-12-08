@@ -222,6 +222,7 @@ GUIClient::GUIClient(const std::string& base_dir_path_, const std::string& appda
 	is_probably_touch_device(is_probably_touch_device_),
 	sent_perform_gesture_without_stop_gesture(false),
 	low_memory_mode(false),
+	min_object_lod_level(-1),
 	use_lightmaps(true),
 	cur_loading_model_lod_level(-1),
 	ui_hidden(false),
@@ -2338,7 +2339,7 @@ void GUIClient::loadModelForObject(WorldObject* ob, WorldStateLock& world_state_
 	if(!ob->in_proximity)
 		return;
 
-	const int ob_lod_level = ob->getLODLevel(campos);
+	const int ob_lod_level = getObjectLODLevel(*ob, campos);
 	
 	// If we have a model loaded, that is not the placeholder model, and it has the correct LOD level, we don't need to do anything.
 	//if(ob->opengl_engine_ob.nonNull() && !ob->using_placeholder_model && (ob->loaded_model_lod_level == ob_model_lod_level) && (ob->/*loaded_lod_level*/loading_lod_level == ob_lod_level))
@@ -4806,7 +4807,7 @@ void GUIClient::checkForLODChanges(Timer& timer_event_timer)
 			}
 			else // Else if object is within load distance:
 			{
-				const int lod_level = ob->getLODLevel(cam_to_ob_d2);
+				const int lod_level = getObjectLODLevel(*ob, cam_to_ob_d2);
 
 				if((lod_level != ob->current_lod_level)/* || ob->opengl_engine_ob.isNull()*/)
 				{
@@ -4963,7 +4964,7 @@ void GUIClient::handleUploadedMeshData(const URLString& lod_model_url, int loade
 
 				if(ob->in_proximity)
 				{
-					const int ob_lod_level = ob->getLODLevel(cam_controller.getPosition());
+					const int ob_lod_level = getObjectLODLevel(*ob, cam_controller.getPosition());
 					const int ob_model_lod_level = myClamp(ob_lod_level, ob->minModelLODLevel(), ob->max_model_lod_level);
 
 					// loaded_model_lod_level may be -1 just because the model URL had no _lodN suffix, in which case the model is at the minimum LOD level for this object.
@@ -7792,7 +7793,7 @@ void GUIClient::timerEvent(const MouseCursorState& mouse_cursor_state)
 							enableMaterialisationEffectOnOb(*ob); // Enable materialisation effect before we call loadModelForObject() below.
 
 						// Make sure lod level is set before calling loadModelForObject(), which will start downloads based on the lod level.
-						ob->current_lod_level = ob->getLODLevel(cam_controller.getPosition());
+						ob->current_lod_level = getObjectLODLevel(*ob, cam_controller.getPosition());
 
 						ob->in_proximity = ob->getCentroidWS().getDist2(campos) < this->load_distance2;
 						const Vec3i chunk_coords(Maths::floorToInt(ob->getCentroidWS()[0] / chunk_w), Maths::floorToInt(ob->getCentroidWS()[1] / chunk_w), 0);
@@ -7824,7 +7825,7 @@ void GUIClient::timerEvent(const MouseCursorState& mouse_cursor_state)
 
 								// Update materials in opengl engine.
 								glare::ArenaFrame frame(arena_allocator);
-								const int ob_lod_level = ob->getLODLevel(cam_controller.getPosition());
+								const int ob_lod_level = getObjectLODLevel(*ob, cam_controller.getPosition());
 								for(size_t i=0; i<ob->materials.size(); ++i)
 									if(i < opengl_ob->materials.size())
 										ModelLoading::setGLMaterialFromWorldMaterial(*ob->materials[i], ob_lod_level, ob->lightmap_url, /*tex_format_prefs=*/this->tex_format_prefs, *this->resource_manager, &arena_allocator, opengl_ob->materials[i]);
@@ -7917,7 +7918,7 @@ void GUIClient::timerEvent(const MouseCursorState& mouse_cursor_state)
 					if(BitUtils::isBitSet(ob->from_remote_dirty, WorldObject::LIGHTMAP_URL_DIRTY))
 					{
 						// Try and download any resources we don't have for this object
-						const int ob_lod_level = ob->getLODLevel(cam_controller.getPosition());
+						const int ob_lod_level = getObjectLODLevel(*ob, cam_controller.getPosition());
 						startDownloadingResourcesForObject(ob, ob_lod_level);
 
 						// Update materials in opengl engine, so it picks up the new lightmap URL
@@ -10870,7 +10871,7 @@ void GUIClient::handleMessages(double global_time, double cur_time)
 						{
 							WorldObject* ob = it.getValue().ptr();
 
-							const int ob_lod_level = ob->getLODLevel(cam_controller.getPosition());
+							const int ob_lod_level = getObjectLODLevel(*ob, cam_controller.getPosition());
 
 							//if(ob->using_placeholder_model)
 							{
@@ -11216,7 +11217,7 @@ std::string GUIClient::getMemoryDiagnosticsString()
 {
 	std::string msg;
 	msg += "------------Memory Summary------------\n";
-	msg += "low_memory_mode: " + boolToString(low_memory_mode) + " (max_tex_dim: " + (getMaxTextureDim() > 0 ? toString(getMaxTextureDim()) : std::string("unlimited")) + ")\n";
+	msg += "low_memory_mode: " + boolToString(low_memory_mode) + " (max_tex_dim: " + (getMaxTextureDim() > 0 ? toString(getMaxTextureDim()) : std::string("unlimited")) + ", min_ob_lod: " + toString(min_object_lod_level) + ")\n";
 
 	const size_t total_gpu_mem_B = OpenGLEngine::getTotalGPUMemAllocated();
 
@@ -12757,7 +12758,7 @@ void GUIClient::applyUndoOrRedoObject(const WorldObjectRef& restored_ob)
 						opengl_ob->ob_to_world_matrix = obToWorldMatrix(*in_world_ob);
 						opengl_engine->updateObjectTransformData(*opengl_ob);
 
-						const int ob_lod_level = in_world_ob->getLODLevel(cam_controller.getPosition());
+						const int ob_lod_level = getObjectLODLevel(*in_world_ob, cam_controller.getPosition());
 
 						// Update materials in opengl engine.
 						glare::ArenaFrame frame(arena_allocator);
@@ -14080,7 +14081,7 @@ void GUIClient::objectEdited()
 		// Note that server will also generate LOD textures, however the client may want to display a particular LOD texture immediately, so generate on the client as well.
 		//TEMP LODGeneration::generateLODTexturesForMaterialsIfNotPresent(selected_ob->materials, *resource_manager, *task_manager);
 
-		const int ob_lod_level = selected_ob->getLODLevel(cam_controller.getPosition());
+		const int ob_lod_level = getObjectLODLevel(*selected_ob, cam_controller.getPosition());
 		const float max_dist_for_ob_lod_level = selected_ob->getMaxDistForLODLevel(ob_lod_level);
 
 		startLoadingTexturesForObject(*selected_ob, ob_lod_level, max_dist_for_ob_lod_level, max_dist_for_ob_lod_level/*TEMP*/);
@@ -14402,7 +14403,7 @@ void GUIClient::setObjectScript(UID ob_uid, const std::string& script)
 	reloadChangedScriptForObject(ob.ptr());
 
 	// Download any resources newly declared by the script.
-	startDownloadingResourcesForObject(ob.ptr(), ob->getLODLevel(cam_controller.getPosition()));
+	startDownloadingResourcesForObject(ob.ptr(), getObjectLODLevel(*ob, cam_controller.getPosition()));
 }
 
 
@@ -15811,7 +15812,7 @@ void GUIClient::updateObjectModelForChangedDecompressedVoxels(WorldObjectRef& ob
 	{
 		const Matrix4f ob_to_world = obToWorldMatrix(*ob);
 
-		const int ob_lod_level = ob->getLODLevel(cam_controller.getPosition());
+		const int ob_lod_level = getObjectLODLevel(*ob, cam_controller.getPosition());
 
 		js::Vector<bool, 16> mat_transparent(ob->materials.size());
 		for(size_t i=0; i<ob->materials.size(); ++i)
