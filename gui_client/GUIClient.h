@@ -581,6 +581,8 @@ public:
 
 	Reference<TextureLoadedThreadMessage> allocTextureLoadedThreadMessage();
 
+	size_t getMaxTextureDim() const { return low_memory_mode ? 1024 : 0; } // 0 = unlimited.
+
 public:
 	Reference<OpenGLEngine> opengl_engine;
 

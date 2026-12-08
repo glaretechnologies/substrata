@@ -904,9 +904,9 @@ void GUIClient::afterGLInitInitialise(double device_pixel_ratio, Reference<OpenG
 #if !defined(__APPLE__)
 		if(allow_async_GPU_uploads)
 		{
-			pbo_pool = new PBOPool();
-			vbo_pool       = new VBOPool(GL_ARRAY_BUFFER);
-			index_vbo_pool = new VBOPool(GL_ELEMENT_ARRAY_BUFFER); // WebGL requires index data and vertex data to be kept separate
+			pbo_pool       = new PBOPool(low_memory_mode);
+			vbo_pool       = new VBOPool(GL_ARRAY_BUFFER, low_memory_mode);
+			index_vbo_pool = new VBOPool(GL_ELEMENT_ARRAY_BUFFER, low_memory_mode); // WebGL requires index data and vertex data to be kept separate
 		}
 #endif
 	}
@@ -1374,7 +1374,7 @@ void GUIClient::startLoadingTextureForLocalPath(const OpenGLTextureKey& local_ab
 			const bool used_by_terrain = this->terrain_system.nonNull() && this->terrain_system->isTextureUsedByTerrain(local_abs_tex_path);
 
 			Reference<LoadTextureTask> task = new LoadTextureTask(opengl_engine, resource_manager, &this->msg_queue, local_abs_tex_path, resource, tex_params, used_by_terrain, worker_allocator, texture_loaded_msg_allocator,
-				opengl_upload_thread);
+				opengl_upload_thread, getMaxTextureDim());
 
 			load_item_queue.enqueueItem(
 				queue_key,
@@ -1462,7 +1462,7 @@ void GUIClient::startLoadingTexturesForObject(const WorldObject& ob, int ob_lod_
 					tex_params.use_mipmaps = false;
 					const LoadItemQueueKey queue_key(lod_tex_url, LoadItemQueueKey::Type_Texture);
 					load_item_queue.enqueueItem(queue_key, ob, 
-						new LoadTextureTask(opengl_engine, resource_manager, &this->msg_queue, tex_path, resource, tex_params, /*is_terrain_map=*/false, worker_allocator, texture_loaded_msg_allocator, opengl_upload_thread), 
+						new LoadTextureTask(opengl_engine, resource_manager, &this->msg_queue, tex_path, resource, tex_params, /*is_terrain_map=*/false, worker_allocator, texture_loaded_msg_allocator, opengl_upload_thread, getMaxTextureDim()), 
 						max_dist_for_ob_lod_level_clamped_0); // Lightmaps don't have LOD level -1 so used max dist for LOD level >= 0.
 				}
 				// Lightmaps are only used by a single object, so there should be no other uses of the lightmap, so don't need to call load_item_queue.checkUpdateItemPosition()
@@ -8655,7 +8655,7 @@ void GUIClient::updateLODChunkGraphics()
 					TextureParams tex_params;
 					const LoadItemQueueKey queue_key(chunk->combined_array_texture_url, LoadItemQueueKey::Type_Texture);
 					load_item_queue.enqueueItem(queue_key, centroid_ws, chunk_w, 
-						new LoadTextureTask(opengl_engine, resource_manager, &this->msg_queue, path, resource, tex_params, /*is terrain map=*/false, worker_allocator, texture_loaded_msg_allocator, opengl_upload_thread), 
+						new LoadTextureTask(opengl_engine, resource_manager, &this->msg_queue, path, resource, tex_params, /*is terrain map=*/false, worker_allocator, texture_loaded_msg_allocator, opengl_upload_thread, getMaxTextureDim()), 
 						/*max_dist_for_ob_lod_level=*/std::numeric_limits<float>::max(), /*importance_factor=*/1.f);
 				}
 			}
@@ -11013,7 +11013,7 @@ void GUIClient::handleMessages(double global_time, double cur_time)
 									if(just_added)
 									{
 										Reference<LoadTextureTask> task = new LoadTextureTask(opengl_engine, resource_manager, &this->msg_queue, tex_path, resource, info.texture_params, info.used_by_terrain, worker_allocator, 
-											texture_loaded_msg_allocator, opengl_upload_thread);
+											texture_loaded_msg_allocator, opengl_upload_thread, getMaxTextureDim());
 										task->loaded_buffer = m->loaded_buffer;
 										load_item_queue.enqueueItem(queue_key, pos.toVec4fPoint(), size_factor, task, /*max task dist=*/std::numeric_limits<float>::infinity()); // NOTE: inf dist is a bit of a hack.
 									}
@@ -11216,7 +11216,7 @@ std::string GUIClient::getMemoryDiagnosticsString()
 {
 	std::string msg;
 	msg += "------------Memory Summary------------\n";
-	msg += "low_memory_mode: " + boolToString(low_memory_mode) + "\n";
+	msg += "low_memory_mode: " + boolToString(low_memory_mode) + " (max_tex_dim: " + (getMaxTextureDim() > 0 ? toString(getMaxTextureDim()) : std::string("unlimited")) + ")\n";
 
 	const size_t total_gpu_mem_B = OpenGLEngine::getTotalGPUMemAllocated();
 
@@ -17288,19 +17288,19 @@ void GUIClient::updateGroundPlane()
 			if(!section_spec.heightmap_URL.empty() && this->resource_manager->isFileForURLPresent(section_spec.heightmap_URL))
 				load_item_queue.enqueueItem(LoadItemQueueKey(section_spec.heightmap_URL, LoadItemQueueKey::Type_Texture), centroid_ws, aabb_ws_longest_len, 
 					new LoadTextureTask(opengl_engine, resource_manager, &this->msg_queue, path_section.heightmap_path, this->resource_manager->getOrCreateResourceForURL(section_spec.heightmap_URL),
-						heightmap_tex_params, /*is terrain map=*/true, worker_allocator, texture_loaded_msg_allocator, opengl_upload_thread), 
+						heightmap_tex_params, /*is terrain map=*/true, worker_allocator, texture_loaded_msg_allocator, opengl_upload_thread, /*max_tex_dim=*/0), 
 					/*max_dist_for_ob_lod_level=*/std::numeric_limits<float>::max(), /*importance_factor=*/1.f);
 
 			if(!section_spec.mask_map_URL.empty() && this->resource_manager->isFileForURLPresent(section_spec.mask_map_URL))
 				load_item_queue.enqueueItem(LoadItemQueueKey(section_spec.mask_map_URL, LoadItemQueueKey::Type_Texture), centroid_ws, aabb_ws_longest_len, 
 					new LoadTextureTask(opengl_engine, resource_manager, &this->msg_queue, path_section.mask_map_path, this->resource_manager->getOrCreateResourceForURL(section_spec.mask_map_URL),
-						maskmap_tex_params, /*is terrain map=*/true, worker_allocator, texture_loaded_msg_allocator, opengl_upload_thread), 
+						maskmap_tex_params, /*is terrain map=*/true, worker_allocator, texture_loaded_msg_allocator, opengl_upload_thread, /*max_tex_dim=*/0), 
 					/*max_dist_for_ob_lod_level=*/std::numeric_limits<float>::max(), /*importance_factor=*/1.f);
 
 			if(!section_spec.tree_mask_map_URL.empty() && this->resource_manager->isFileForURLPresent(section_spec.tree_mask_map_URL))
 				load_item_queue.enqueueItem(LoadItemQueueKey(section_spec.tree_mask_map_URL, LoadItemQueueKey::Type_Texture), centroid_ws, aabb_ws_longest_len, 
 					new LoadTextureTask(opengl_engine, resource_manager, &this->msg_queue, path_section.tree_mask_map_path, this->resource_manager->getOrCreateResourceForURL(section_spec.tree_mask_map_URL), 
-						maskmap_tex_params, /*is terrain map=*/true, worker_allocator, texture_loaded_msg_allocator, opengl_upload_thread), 
+						maskmap_tex_params, /*is terrain map=*/true, worker_allocator, texture_loaded_msg_allocator, opengl_upload_thread, /*max_tex_dim=*/0), 
 					/*max_dist_for_ob_lod_level=*/std::numeric_limits<float>::max(), /*importance_factor=*/1.f);
 		}
 
@@ -17312,19 +17312,19 @@ void GUIClient::updateGroundPlane()
 			if(!use_detail_col_map_URLs[i].empty() && this->resource_manager->isFileForURLPresent(use_detail_col_map_URLs[i]))
 				load_item_queue.enqueueItem(LoadItemQueueKey(use_detail_col_map_URLs[i], LoadItemQueueKey::Type_Texture), Vec4f(0,0,0,1), aabb_ws_longest_len, 
 					new LoadTextureTask(opengl_engine, resource_manager, &this->msg_queue, path_spec.detail_col_map_paths[i], this->resource_manager->getOrCreateResourceForURL(use_detail_col_map_URLs[i]), 
-						detail_colourmap_tex_params, /*is terrain map=*/true, worker_allocator, texture_loaded_msg_allocator, opengl_upload_thread), 
+						detail_colourmap_tex_params, /*is terrain map=*/true, worker_allocator, texture_loaded_msg_allocator, opengl_upload_thread, /*max_tex_dim=*/0), 
 					/*max_dist_for_ob_lod_level=*/std::numeric_limits<float>::max(), /*importance_factor=*/1.f);
 
 			if(!use_detail_height_map_URLs[i].empty() && this->resource_manager->isFileForURLPresent(use_detail_height_map_URLs[i]))
 				load_item_queue.enqueueItem(LoadItemQueueKey(use_detail_height_map_URLs[i], LoadItemQueueKey::Type_Texture), Vec4f(0,0,0,1), aabb_ws_longest_len, 
 					new LoadTextureTask(opengl_engine, resource_manager, &this->msg_queue, path_spec.detail_height_map_paths[i], this->resource_manager->getOrCreateResourceForURL(use_detail_height_map_URLs[i]), 
-						heightmap_tex_params, /*is terrain map=*/true, worker_allocator, texture_loaded_msg_allocator, opengl_upload_thread), 
+						heightmap_tex_params, /*is terrain map=*/true, worker_allocator, texture_loaded_msg_allocator, opengl_upload_thread, /*max_tex_dim=*/0), 
 					/*max_dist_for_ob_lod_level=*/std::numeric_limits<float>::max(), /*importance_factor=*/1.f);
 
 			if(!use_detail_normal_map_URLs[i].empty() && this->resource_manager->isFileForURLPresent(use_detail_normal_map_URLs[i]))
 				load_item_queue.enqueueItem(LoadItemQueueKey(use_detail_normal_map_URLs[i], LoadItemQueueKey::Type_Texture), Vec4f(0,0,0,1), aabb_ws_longest_len,
 					new LoadTextureTask(opengl_engine, resource_manager, &this->msg_queue, path_spec.detail_normal_map_paths[i], this->resource_manager->getOrCreateResourceForURL(use_detail_normal_map_URLs[i]),
-						detail_normal_map_tex_params, /*is terrain map=*/true, worker_allocator, texture_loaded_msg_allocator, opengl_upload_thread),
+						detail_normal_map_tex_params, /*is terrain map=*/true, worker_allocator, texture_loaded_msg_allocator, opengl_upload_thread, /*max_tex_dim=*/0),
 					/*max_dist_for_ob_lod_level=*/std::numeric_limits<float>::max(), /*importance_factor=*/1.f);
 		}
 		//--------------------------------------------------------------------------------------------------------------------------------

@@ -62,7 +62,7 @@ class LoadTextureTask : public glare::Task
 public:
 	LoadTextureTask(const Reference<OpenGLEngine>& opengl_engine_, const Reference<ResourceManager>& resource_manager, ThreadSafeQueue<Reference<ThreadMessage> >* result_msg_queue_, const OpenGLTextureKey& path_, const ResourceRef& resource,
 		const TextureParams& tex_params, bool is_terrain_map, const Reference<glare::Allocator>& worker_allocator, Reference<glare::FastPoolAllocator>& texture_loaded_msg_allocator,
-		const Reference<OpenGLUploadThread>& upload_thread);
+		const Reference<OpenGLUploadThread>& upload_thread, size_t max_tex_dim);
 
 	virtual void run(size_t thread_index);
 
@@ -74,6 +74,7 @@ public:
 	ResourceRef resource;
 	TextureParams tex_params;
 	bool is_terrain_map;
+	size_t max_tex_dim; // If > 0 (and !is_terrain_map), cap decoded texture width/height to max_tex_dim (via MIP-skipping for Basis/KTX/KTX2, or downscaling for uncompressed images).
 	Reference<LoadedBuffer> loaded_buffer; // For emscripten, load from memory buffer instead of from resource on disk.
 	Reference<glare::Allocator> worker_allocator;
 

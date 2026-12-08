@@ -25,7 +25,8 @@ Copyright Glare Technologies Limited 2022 -
 
 ImageDecoding::ImageDecodingOptions::ImageDecodingOptions()
 :	ETC_support(false),
-	max_num_pixels(std::numeric_limits<size_t>::max())
+	max_num_pixels(std::numeric_limits<size_t>::max()),
+	max_dim(0)
 {}
 
 
@@ -80,16 +81,21 @@ Reference<Map2D> ImageDecoding::decodeImageFromBuffer(const std::string& indigo_
 	}
 	else if(hasExtension(path, "ktx"))
 	{
-		return KTXDecoder::decodeFromBuffer(texture_data_buf.data(), texture_data_buf.size(), mem_allocator);
+		KTXDecoder::KTXDecoderOptions ktx_options;
+		ktx_options.max_dim = options.max_dim;
+		return KTXDecoder::decodeFromBuffer(texture_data_buf.data(), texture_data_buf.size(), mem_allocator, ktx_options);
 	}
 	else if(hasExtension(path, "ktx2"))
 	{
-		return KTXDecoder::decodeKTX2FromBuffer(texture_data_buf.data(), texture_data_buf.size(), mem_allocator);
+		KTXDecoder::KTXDecoderOptions ktx_options;
+		ktx_options.max_dim = options.max_dim;
+		return KTXDecoder::decodeKTX2FromBuffer(texture_data_buf.data(), texture_data_buf.size(), mem_allocator, ktx_options);
 	}
 	else if(hasExtension(path, "basis"))
 	{
 		BasisDecoder::BasisDecoderOptions basis_options;
 		basis_options.ETC_support = options.ETC_support;
+		basis_options.max_dim = options.max_dim;
 		return BasisDecoder::decodeFromBuffer(texture_data_buf.data(), texture_data_buf.size(), mem_allocator, basis_options);
 	}
 	else if(hasExtension(path, "webp"))

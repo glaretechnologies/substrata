@@ -30,6 +30,7 @@ public:
 		ImageDecodingOptions();
 		bool ETC_support;
 		size_t max_num_pixels; // Images with more pixels than this are rejected before being decoded, if the decoder supports it (currently PNG and JPEG).  Decoders also have their own limits.
+		size_t max_dim; // If > 0, decoders that support mip-skipping (Basis, KTX, KTX2) will skip top MIP levels so width and height are <= max_dim.
 	};
 
 	// Decode image from disk
