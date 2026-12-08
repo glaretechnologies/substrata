@@ -160,7 +160,7 @@ and the web client that uses SDL.
 class GUIClient : public ObLoadingCallbacks, public PrintOutput, public PhysicsWorldEventListener, public LuaScriptOutputHandler, public ReloadShadersCallback
 {
 public:
-	GUIClient(const std::string& base_dir_path, const std::string& appdata_path, const ArgumentParser& args, bool is_probably_touch_device);
+	GUIClient(const std::string& base_dir_path, const std::string& appdata_path, const ArgumentParser& args, bool is_probably_touch_device, bool low_memory_mode);
 	~GUIClient();
 
 

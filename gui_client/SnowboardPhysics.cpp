@@ -841,7 +841,7 @@ void SnowboardPhysics::test()
 	{
 		glare::TaskManager task_manager(1);
 		glare::StackAllocator stack_allocator(32 * 1024 * 1024);
-		PhysicsWorld world(&task_manager, &stack_allocator);
+		PhysicsWorld world(&task_manager, &stack_allocator, /*low_memory_mode=*/false);
 		// Check every ordered layer pair, including symmetry and non-collidable layers.
 		const bool expected_collisions[Layers::NUM_LAYERS][Layers::NUM_LAYERS] = {
 			{false, true,  false, false},

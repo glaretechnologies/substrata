@@ -160,7 +160,7 @@ static std::vector<AvatarRef> test_avatars;
 static std::vector<double> test_avatar_phases;
 
 
-GUIClient::GUIClient(const std::string& base_dir_path_, const std::string& appdata_path_, const ArgumentParser& args, bool is_probably_touch_device_)
+GUIClient::GUIClient(const std::string& base_dir_path_, const std::string& appdata_path_, const ArgumentParser& args, bool is_probably_touch_device_, bool low_memory_mode_)
 :	base_dir_path(base_dir_path_),
 	appdata_path(appdata_path_),
 	parsed_args(args),
@@ -201,7 +201,7 @@ GUIClient::GUIClient(const std::string& base_dir_path_, const std::string& appda
 	next_lod_changes_begin_i(0),
 	terrain_mask_painting_enabled(false),
 	last_vehicle_renewal_msg_time(-1),
-	stack_allocator(/*size (B)=*/22 * 1024 * 1024), // Used for the Jolt physics temp allocator also.
+	stack_allocator(/*size (B)=*/low_memory_mode_ ? (4 * 1024 * 1024) : (22 * 1024 * 1024)), // Used for the Jolt physics temp allocator also (falls back to alignedMalloc on overflow).
 	arena_allocator(/*size (B)=*/4 * 1024 * 1024), // Used for WorldObject::appendDependencyURLs() etc.
 	server_protocol_version(0),
 	server_capabilities(0),
@@ -221,9 +221,9 @@ GUIClient::GUIClient(const std::string& base_dir_path_, const std::string& appda
 	last_input_was_touch(false),
 	is_probably_touch_device(is_probably_touch_device_),
 	sent_perform_gesture_without_stop_gesture(false),
-	low_memory_mode(false),
-	min_object_lod_level(-1),
-	use_lightmaps(true),
+	low_memory_mode(low_memory_mode_),
+	min_object_lod_level(low_memory_mode_ ? 0 : -1),
+	use_lightmaps(!low_memory_mode_),
 	cur_loading_model_lod_level(-1),
 	ui_hidden(false),
 	video_w(0),
@@ -15149,7 +15149,7 @@ void GUIClient::connectToServer(const URLParseResults& parse_res)
 
 	if(physics_world.isNull())
 	{
-		physics_world = new PhysicsWorld(high_priority_task_manager, &this->stack_allocator);
+		physics_world = new PhysicsWorld(high_priority_task_manager, &this->stack_allocator, low_memory_mode);
 		physics_world->event_listener = this;
 		player_physics.init(*physics_world, spawn_pos);
 	}
@@ -15306,7 +15306,7 @@ void GUIClient::changeToDifferentWorld(const URLParseResults& parse_res)
 
 	if(physics_world.isNull())
 	{
-		physics_world = new PhysicsWorld(high_priority_task_manager, &this->stack_allocator);
+		physics_world = new PhysicsWorld(high_priority_task_manager, &this->stack_allocator, low_memory_mode);
 		physics_world->event_listener = this;
 		player_physics.init(*physics_world, spawn_pos);
 	}

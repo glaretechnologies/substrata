@@ -98,7 +98,7 @@ class PhysicsWorld : public ThreadSafeRefCounted
 #endif
 {
 public:
-	PhysicsWorld(glare::TaskManager* task_manager, glare::StackAllocator* stack_allocator);
+	PhysicsWorld(glare::TaskManager* task_manager, glare::StackAllocator* stack_allocator, bool low_memory_mode);
 	~PhysicsWorld();
 
 	static void init(/*Reference<glare::Allocator> global_jolt_allocator*/);

@@ -474,7 +474,7 @@ private:
 
 
 
-PhysicsWorld::PhysicsWorld(glare::TaskManager* task_manager_/*PhysicsWorldBodyActivationCallbacks* activation_callbacks_*/, glare::StackAllocator* stack_allocator_)
+PhysicsWorld::PhysicsWorld(glare::TaskManager* task_manager_/*PhysicsWorldBodyActivationCallbacks* activation_callbacks_*/, glare::StackAllocator* stack_allocator_, bool low_memory_mode)
 :	water_buoyancy_enabled(false),
 	water_z(0),
 	event_listener(NULL),
@@ -510,13 +510,14 @@ PhysicsWorld::PhysicsWorld(glare::TaskManager* task_manager_/*PhysicsWorldBodyAc
 	// This is the max amount of body pairs that can be queued at any time (the broad phase will detect overlapping
 	// body pairs based on their bounding boxes and will insert them into a queue for the narrowphase). If you make this buffer
 	// too small the queue will fill up and the broad phase jobs will start to do narrow phase work. This is slightly less efficient.
-	// Note: This value is low because this is a simple test. For a real project use something in the order of 65536.
-	const uint32 cMaxBodyPairs = 65536;
+	// Note: Exceeding this limit does not crash (Jolt sets BodyPairCacheFull and skips caching / does inline narrowphase).
+	const uint32 cMaxBodyPairs = low_memory_mode ? 16384 : 65536;
 
 	// This is the maximum size of the contact constraint buffer. If more contacts (collisions between bodies) are detected than this
 	// number then these contacts will be ignored and bodies will start interpenetrating / fall through the world.
-	// Note: This value is low because this is a simple test. For a real project use something in the order of 10240.
-	const uint32 cMaxContactConstraints = 10240;
+	// Note: Exceeding this limit does not crash (Jolt sets ContactConstraintsFull and drops excess contacts).
+	// Lowering this in low_memory_mode also shrinks Jolt's permanent ManifoldCache and per-step TempAllocator (stack_allocator) peak ~5x.
+	const uint32 cMaxContactConstraints = low_memory_mode ? 2048 : 10240;
 
 	// Create mapping table from object layer to broadphase layer
 	// Note: As this is an interface, PhysicsSystem will take a reference to this so this instance needs to stay alive!
