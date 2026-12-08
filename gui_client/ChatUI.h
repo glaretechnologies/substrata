@@ -64,6 +64,8 @@ private:
 	void updateWidgetTransforms();
 	void recreateMessageTextViews();
 	void recreateTextViewsForMessage(ChatMessage& msg, int row_index);
+	void removeOldestMessage();
+	void removeMessagesThatDontFitOnScreen();
 
 
 	std::list<ChatMessage> messages;

@@ -32,6 +32,23 @@ public:
 
 	void setVisible(bool visible);
 
+	void createMovementButtonIfNotCreated(); // Creates the on-screen movement (direction pad) button.  Called on touch input.
+
+	// Touch layout (see GUIClient::useTouchLayout()): the movement button is in the bottom left corner, and these buttons are along the bottom
+	// of the screen.  See computeTouchBottomRowButtonBotLeft().
+	enum TouchBottomRowSlot
+	{
+		TouchSlot_Vehicle,
+		TouchSlot_PhotoMode,
+		TouchSlot_Microphone,
+		TouchSlot_GesturesExpand,
+		TouchSlot_NumSlots
+	};
+
+	static Rect2f computeMovementButtonRect(GLUI& gl_ui);
+	static float computeTouchBottomRowCentreY(GLUI& gl_ui);
+	static Vec2f computeTouchBottomRowButtonBotLeft(GLUI& gl_ui, TouchBottomRowSlot slot, const Vec2f& button_dims);
+
 	void showLogInAndSignUpButtons();
 	void showLoggedInButton(const std::string& username);
 

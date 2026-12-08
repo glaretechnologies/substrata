@@ -284,6 +284,37 @@ void ChatUI::appendMessage(const std::string& avatar_name, const Colour3f& avata
 
 
 	updateWidgetTransforms();
+
+	removeMessagesThatDontFitOnScreen();
+}
+
+
+// Removes the oldest message, which is in the top row of the grid, and removes that row.
+void ChatUI::removeOldestMessage()
+{
+	gl_ui->removeWidget(messages.front().msg_text);
+	messages.pop_front();
+
+	const int grid_h = (int)grid_container->cell_widgets.getHeight();
+	for(int y=0; y + 1 < grid_h; ++y)
+		grid_container->cell_widgets.elem(0, y) = grid_container->cell_widgets.elem(0, y+1);
+	grid_container->cell_widgets.resize(1, grid_h - 1);
+
+	grid_container->recomputeLayout();
+}
+
+
+// Remove the oldest messages until the collapse button above the messages is on screen, below the buttons along the top of the viewport.
+// Needed on small (e.g. phone) screens.
+void ChatUI::removeMessagesThatDontFitOnScreen()
+{
+	const float max_collapse_button_top_y = gl_ui->getViewportMinMaxY() - gl_ui->getUIWidthForDevIndepPixelWidth(60);
+
+	while((messages.size() > 1) && (collapse_button->getRect().getMax().y > max_collapse_button_top_y))
+	{
+		removeOldestMessage();
+		updateWidgetTransforms();
+	}
 }
 
 
@@ -294,11 +325,15 @@ void ChatUI::viewportResized(int w, int h)
 
 	recreateMessageTextViews();
 	updateWidgetTransforms();
+
+	removeMessagesThatDontFitOnScreen();
 }
 
 void ChatUI::setDrawAreaBottomLeftY(float draw_area_bottom_left_y_)
 {
 	draw_area_bottom_left_y = draw_area_bottom_left_y_;
+
+	updateWidgetTransforms();
 }
 
 
@@ -348,7 +383,11 @@ void ChatUI::updateWidgetTransforms()
 	//const float widget_height = computeWidgetHeight();
 
 	//---------------------------- Update chat_line_edit ----------------------------
-	const float chat_widget_width = myMax(0.2f, 1.f - gl_ui->getUIWidthForDevIndepPixelWidth(140.f)); // leave room for icons   //myClamp(gl_ui->getUIWidthForDevIndepPixelWidth(600.f), /*lower bound=*/0.4f, /*upper bound=*/1.6f);
+	const float max_chat_widget_width = myMax(0.2f, 2.f - gl_ui->getUIWidthForDevIndepPixelWidth(20 + 70)); // Full width, less the left margin and room for the column of icons on the right.
+	// On narrow (e.g. phone) screens, text is entered with an HTML input instead (see showVirtualKeyboard() in SDLClient.cpp), so the line edit
+	// just needs to be wide enough to look like a line edit, without covering much of the screen.
+	const float min_chat_widget_width = myMin(gl_ui->getUIWidthForDevIndepPixelWidth(180), max_chat_widget_width);
+	const float chat_widget_width = myClamp(1.f - gl_ui->getUIWidthForDevIndepPixelWidth(140.f), min_chat_widget_width, max_chat_widget_width); // Extend to 140 px short of the screen centre, leaving room for icons.
 	chat_line_edit->setFixedWidthPx(gl_ui->getDevIndepPixelWidthForUIWidth(chat_widget_width));
 	float chat_line_edit_y = /*-gl_ui->getViewportMinMaxY()*/draw_area_bottom_left_y + /*0.15f*/gl_ui->getUIWidthForDevIndepPixelWidth(20);
 
@@ -377,8 +416,12 @@ void ChatUI::updateWidgetTransforms()
 	//---------------------------- Update expand_button ----------------------------
 	const float expand_button_w_px = 36;
 	const float expand_button_w = gl_ui->getUIWidthForDevIndepPixelWidth(expand_button_w_px);
-	expand_button->setPosAndDims(Vec2f(-1.f + gl_ui->getUIWidthForDevIndepPixelWidth(20), -gl_ui->getViewportMinMaxY() + gl_ui->getUIWidthForDevIndepPixelWidth(20 - 6) /*background_pos.y *//*+ background_h - button_h*/), 
-		Vec2f(expand_button_w, expand_button_w));
+	const float expand_button_x = -1.f + gl_ui->getUIWidthForDevIndepPixelWidth(18);//20
+	const bool touch_layout_expand_button_at_middle_of_left_edge = true; // Else put it where the chat line edit is when expanded, above the movement button.
+	if(gui_client->useTouchLayout() && touch_layout_expand_button_at_middle_of_left_edge)
+		expand_button->setPosAndDims(Vec2f(expand_button_x, -expand_button_w * 0.5f), Vec2f(expand_button_w, expand_button_w)); // Halfway up the left edge of the viewport.
+	else
+		expand_button->setPosAndDims(Vec2f(expand_button_x, draw_area_bottom_left_y + gl_ui->getUIWidthForDevIndepPixelWidth(20 - 6)), Vec2f(expand_button_w, expand_button_w)); // Bottom left, where the chat line edit is when expanded.
 }
 
 

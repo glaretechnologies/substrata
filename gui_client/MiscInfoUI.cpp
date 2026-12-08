@@ -42,11 +42,9 @@ void MiscInfoUI::create(GUIClient* gui_client_, GLUIRef gl_ui_)
 	signup_button->handler = this;
 	gl_ui->addWidget(signup_button);
 
-
-	movement_button = new GLUIButton(*gl_ui_, /*tex path=*/gui_client->resources_dir_path + "/buttons/dir_pad.png", GLUIButton::CreateArgs());
-	movement_button->handler = this;
-	gl_ui->addWidget(movement_button);
-
+	// On touch devices, show the movement button straight away.  Otherwise it is created by createMovementButtonIfNotCreated() if there is touch input.
+	if(gui_client->is_probably_touch_device)
+		createMovementButtonIfNotCreated();
 
 	{
 		GLUIButton::CreateArgs args;
@@ -106,6 +104,20 @@ void MiscInfoUI::setVisible(bool visible_)
 
 	if(unit_string_view) 
 		unit_string_view->setVisible(visible);
+}
+
+
+void MiscInfoUI::createMovementButtonIfNotCreated()
+{
+	if(movement_button || gl_ui.isNull())
+		return;
+
+	movement_button = new GLUIButton(*gl_ui, /*tex path=*/gui_client->resources_dir_path + "/buttons/dir_pad.png", GLUIButton::CreateArgs());
+	movement_button->handler = this;
+	movement_button->setVisible(visible);
+	gl_ui->addWidget(movement_button);
+
+	updateWidgetPositions();
 }
 
 
@@ -351,14 +363,62 @@ void MiscInfoUI::updateWidgetPositions()
 
 		if(movement_button)
 		{
-			const float spacing = gl_ui->getUIWidthForDevIndepPixelWidth(25);
-
-			const float button_w = myMax(gl_ui->getUIWidthForDevIndepPixelWidth(100), 0.15f);
-			const float button_h = button_w;
-			const Vec2f pos = Vec2f(-1.f + 0.4f /*+ spacing*/, -min_max_y + spacing);
-
-			movement_button->setPosAndDims(pos, Vec2f(button_w, button_h));
+			const Rect2f rect = computeMovementButtonRect(*gl_ui);
+			movement_button->setPosAndDims(rect.getMin(), rect.getWidths());
 		}
+	}
+}
+
+
+Rect2f MiscInfoUI::computeMovementButtonRect(GLUI& gl_ui)
+{
+	const float spacing = gl_ui.getUIWidthForDevIndepPixelWidth(22);
+
+	const float button_w = myMax(gl_ui.getUIWidthForDevIndepPixelWidth(100), 0.15f);
+	const float button_h = button_w;
+	const Vec2f pos = Vec2f(-1.f + spacing, -gl_ui.getViewportMinMaxY() + spacing);
+
+	return Rect2f(pos, pos + Vec2f(button_w, button_h));
+}
+
+
+float MiscInfoUI::computeTouchBottomRowCentreY(GLUI& gl_ui)
+{
+	return -gl_ui.getViewportMinMaxY() + gl_ui.getUIWidthForDevIndepPixelWidth(40);
+}
+
+
+// Returns the bottom left position for a button with dimensions button_dims, centred in the given slot.
+// On narrow screens (e.g. phones), the slots evenly divide the space between the movement button and the right margin.
+// On wider screens, the gestures expand button is in the bottom right corner, and the other buttons (vehicle, photo mode, mic) are a group, centred horizontally, with the same
+// widths and spacing as the GestureUI buttons.
+Vec2f MiscInfoUI::computeTouchBottomRowButtonBotLeft(GLUI& gl_ui, TouchBottomRowSlot slot, const Vec2f& button_dims)
+{
+	const float viewport_w_px = gl_ui.getDevIndepPixelWidthForUIWidth(2.f);
+	const float centre_y = computeTouchBottomRowCentreY(gl_ui);
+
+	if(viewport_w_px < 600)
+	{
+		const float row_left_x  = computeMovementButtonRect(gl_ui).getMax().x + gl_ui.getUIWidthForDevIndepPixelWidth(10);
+		const float row_right_x = 1.f - gl_ui.getUIWidthForDevIndepPixelWidth(10);
+		const float slot_w = (row_right_x - row_left_x) / TouchSlot_NumSlots;
+
+		const float slot_centre_x = row_left_x + slot_w * ((float)slot + 0.5f);
+		return Vec2f(slot_centre_x, centre_y) - button_dims * 0.5f;
+	}
+	else
+	{
+		const float spacing = gl_ui.getUIWidthForDevIndepPixelWidth(14);
+
+		if(slot == TouchSlot_GesturesExpand)
+			return Vec2f(1.f - button_dims.x - spacing, centre_y - button_dims.y * 0.5f);
+
+		const int num_group_slots = TouchSlot_GesturesExpand; // All slots before TouchSlot_GesturesExpand.
+		const float slot_w = gl_ui.getUIWidthForDevIndepPixelWidth(50);
+		const float group_w = slot_w * num_group_slots + spacing * (num_group_slots - 1);
+
+		const float slot_centre_x = -group_w * 0.5f + (float)slot * (slot_w + spacing) + slot_w * 0.5f;
+		return Vec2f(slot_centre_x, centre_y) - button_dims * 0.5f;
 	}
 }
 

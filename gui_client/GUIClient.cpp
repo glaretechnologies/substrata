@@ -160,7 +160,7 @@ static std::vector<AvatarRef> test_avatars;
 static std::vector<double> test_avatar_phases;
 
 
-GUIClient::GUIClient(const std::string& base_dir_path_, const std::string& appdata_path_, const ArgumentParser& args)
+GUIClient::GUIClient(const std::string& base_dir_path_, const std::string& appdata_path_, const ArgumentParser& args, bool is_probably_touch_device_)
 :	base_dir_path(base_dir_path_),
 	appdata_path(appdata_path_),
 	parsed_args(args),
@@ -219,6 +219,7 @@ GUIClient::GUIClient(const std::string& base_dir_path_, const std::string& appda
 	server_opt_mesh_version(-1),
 	last_cursor_movement_was_from_mouse(true),
 	last_input_was_touch(false),
+	is_probably_touch_device(is_probably_touch_device_),
 	sent_perform_gesture_without_stop_gesture(false),
 	use_lightmaps(true),
 	cur_loading_model_lod_level(-1),
@@ -16903,6 +16904,19 @@ void GUIClient::gamepadButtonAChanged(bool pressed)
 {
 	if(pressed)
 		useActionTriggered(/*use_mouse_cursor=*/false);
+}
+
+
+void GUIClient::touchInputReceived()
+{
+	if(!misc_info_ui.movement_button)
+	{
+		misc_info_ui.createMovementButtonIfNotCreated();
+
+		// Lay out the UI again, so that the chat UI moves above the movement button.
+		if(opengl_engine)
+			viewportResized(opengl_engine->getViewPortWidth(), opengl_engine->getViewPortHeight());
+	}
 }
 
 

@@ -160,7 +160,7 @@ and the web client that uses SDL.
 class GUIClient : public ObLoadingCallbacks, public PrintOutput, public PhysicsWorldEventListener, public LuaScriptOutputHandler, public ReloadShadersCallback
 {
 public:
-	GUIClient(const std::string& base_dir_path, const std::string& appdata_path, const ArgumentParser& args);
+	GUIClient(const std::string& base_dir_path, const std::string& appdata_path, const ArgumentParser& args, bool is_probably_touch_device);
 	~GUIClient();
 
 
@@ -274,6 +274,9 @@ public:
 	void gamepadButtonXChanged(bool pressed);
 	void gamepadButtonAChanged(bool pressed);
 	void viewportResized(int w, int h);
+	void touchInputReceived(); // Shows the on-screen movement button.
+	// Lay out the UI for touch input: the movement button in the bottom left corner, with other buttons along the bottom to its right.  See MiscInfoUI::TouchBottomRowSlot.
+	bool useTouchLayout() const { return is_probably_touch_device || misc_info_ui.movement_button.nonNull(); }
 	void updateGroundPlane();
 	void sendLightmapNeededFlagsSlot();
 	void useActionTriggered(bool use_mouse_cursor); // if use_mouse_cursor is false, use crosshair as cursor instead.
@@ -1042,6 +1045,7 @@ public:
 
 	bool last_cursor_movement_was_from_mouse; // as opposed to from gamepad moving crosshair.
 	bool last_input_was_touch;
+	const bool is_probably_touch_device; // e.g. a phone or tablet.  If false, there may still be touch input, see touchInputReceived().
 
 	bool sent_perform_gesture_without_stop_gesture;
 

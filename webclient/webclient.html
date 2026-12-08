@@ -3,6 +3,10 @@
 	<head>
 		<meta charset="utf-8">
 		<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+		<!-- Lay out at the device's width without zooming, don't allow the page to be pinch-zoomed (pinches are for the canvas), and have mobile virtual keyboards draw over the page rather than resizing or panning it.
+		     Since the client doesn't use SDL_WINDOW_ALLOW_HIGHDPI, there is one OpenGL pixel per CSS pixel, so on mobile each OpenGL pixel is devicePixelRatio (typically 2-3) physical pixels across.
+		     Without this tag, mobile browsers lay the page out at around 980 CSS pixels wide and zoom out, which gives more OpenGL pixels (and lower frame rates). -->
+		<meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no, interactive-widget=overlays-content">
 		<title>Substrata Web Client</title>
 		<link rel="icon" type="image/png" href="/files/favicon.png">
 		
@@ -18,9 +22,10 @@
 			top: 0;
 			left: 0;
 		}
-		body {
+		html, body {
 			margin: 0;
 			padding: 0;
+			overflow: hidden; /* The page is just the full-window canvas.  Stops wider absolutely-positioned elements (e.g. .transformable-html-view) making the page wider than the screen, which makes mobile browsers zoom out to fit. */
 		}
 		#status {
 			font-family: 'Arial', sans-serif;
@@ -30,7 +35,10 @@
 			margin-right: auto;
 			margin-top: 100px;
 			padding: 20px;
-			width: 30%;
+			width: fit-content; /* Fit the text, so that long status words don't overflow the box on narrow screens. */
+			min-width: 30%;
+			max-width: calc(100% - 20px); /* Keep within the screen, with a small gap at the sides. */
+			box-sizing: border-box;
 			border: 2px solid rgb(150, 150, 150);
 		}
 

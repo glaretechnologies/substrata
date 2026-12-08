@@ -288,11 +288,17 @@ void GestureUI::updateWidgetPositions()
 		const float BUTTON_H = BUTTON_W;
 		const float SPACING = BUTTON_W * 0.28f;
 
+		const bool touch_layout = gui_client->useTouchLayout();
+
 		// On narrow screens (e.g. phones), the gesture buttons may intefere with other buttons or even go offscreen to the left.  So arrange more vertically, with less per line.
 		const int NUM_BUTTONS_PER_ROW = ((BUTTON_W * 7 + SPACING * 7) < 0.8f) ? 7 : 3;
 		const float GESTURES_LEFT_X = gestures_visible ? (1 - (BUTTON_W * NUM_BUTTONS_PER_ROW + SPACING * NUM_BUTTONS_PER_ROW)) : 1000;
 
-		const float gestures_bottom_margin = (GESTURES_LEFT_X < 0.3f) ? gl_ui->getUIWidthForDevIndepPixelWidth(120) : SPACING; // If gesture buttons would overlap with other buttons (e.g. on narrow screens), move up.
+		float gestures_bottom_margin;
+		if(touch_layout)
+			gestures_bottom_margin = MiscInfoUI::computeMovementButtonRect(*gl_ui).getMax().y + min_max_y + SPACING; // Above the bottom row of buttons.
+		else
+			gestures_bottom_margin = (GESTURES_LEFT_X < 0.3f) ? gl_ui->getUIWidthForDevIndepPixelWidth(120) : SPACING; // If gesture buttons would overlap with other buttons (e.g. on narrow screens), move up.
 		float max_gesture_buttons_y = -min_max_y + gestures_bottom_margin;
 		for(size_t i=0; i<gesture_buttons.size(); ++i)
 		{
@@ -317,24 +323,38 @@ void GestureUI::updateWidgetPositions()
 			const float num_gesture_button_rows = (float)Maths::roundedUpDivide((int)gesture_buttons.size(), NUM_BUTTONS_PER_ROW);
 			collapse_button->setPosAndDims(Vec2f(GESTURES_LEFT_X - collapse_button_w - SPACING, -min_max_y + num_gesture_button_rows * (BUTTON_H + SPACING) - SPACING - collapse_button_h + gestures_bottom_margin), Vec2f(collapse_button_w, collapse_button_h));
 
-			expand_button->setPosAndDims(Vec2f(1 - TAB_BUTTON_W - SPACING, -min_max_y + SPACING), Vec2f(TAB_BUTTON_W, TAB_BUTTON_W/*BUTTON_H * 2 + SPACING*/));
+			const Vec2f tab_button_dims(TAB_BUTTON_W, TAB_BUTTON_W);
+			const Vec2f button_dims(BUTTON_W, BUTTON_H);
+
+			Vec2f expand_button_pos, vehicle_button_pos, photo_mode_button_pos, mic_button_pos;
+			if(touch_layout)
+			{
+				expand_button_pos     = MiscInfoUI::computeTouchBottomRowButtonBotLeft(*gl_ui, MiscInfoUI::TouchSlot_GesturesExpand, tab_button_dims);
+				vehicle_button_pos    = MiscInfoUI::computeTouchBottomRowButtonBotLeft(*gl_ui, MiscInfoUI::TouchSlot_Vehicle,        button_dims);
+				photo_mode_button_pos = MiscInfoUI::computeTouchBottomRowButtonBotLeft(*gl_ui, MiscInfoUI::TouchSlot_PhotoMode,      button_dims);
+				mic_button_pos        = MiscInfoUI::computeTouchBottomRowButtonBotLeft(*gl_ui, MiscInfoUI::TouchSlot_Microphone,     button_dims);
+			}
+			else
+			{
+				expand_button_pos     = Vec2f(1 - TAB_BUTTON_W - SPACING, -min_max_y + SPACING);
+				vehicle_button_pos    = Vec2f(-BUTTON_W * 1.5f - SPACING, -min_max_y + SPACING);
+				photo_mode_button_pos = vehicle_button_pos    + Vec2f(BUTTON_W + SPACING, 0);
+				mic_button_pos        = photo_mode_button_pos + Vec2f(BUTTON_W + SPACING, 0);
+			}
+
+			expand_button->setPosAndDims(expand_button_pos, tab_button_dims);
 			expand_button->setVisible(!gestures_visible);
 
-			const float vehicle_button_x = -BUTTON_W * 1.5f - SPACING;
-			vehicle_button->setPosAndDims(Vec2f(vehicle_button_x, -min_max_y + SPACING), Vec2f(BUTTON_W, BUTTON_H));
+			vehicle_button->setPosAndDims(vehicle_button_pos, button_dims);
+			photo_mode_button->setPosAndDims(photo_mode_button_pos, button_dims);
+			microphone_button->setPosAndDims(mic_button_pos, button_dims);
 
-			const float selfie_button_x = vehicle_button_x + BUTTON_W + SPACING;
-			photo_mode_button->setPosAndDims(Vec2f(selfie_button_x, -min_max_y + SPACING), Vec2f(BUTTON_W, BUTTON_H));
+			mic_level_image->setPosAndDims(mic_button_pos + Vec2f(BUTTON_W * 0.8f, BUTTON_H * 0.2f), Vec2f(BUTTON_H * 0.2f, 0));
 
-			const float mic_button_x = selfie_button_x + BUTTON_W + SPACING;
-			microphone_button->setPosAndDims(Vec2f(mic_button_x, -min_max_y + SPACING), Vec2f(BUTTON_W, BUTTON_H));
-
-			mic_level_image->setPosAndDims(Vec2f(mic_button_x + BUTTON_W * 0.8f, -min_max_y + SPACING + BUTTON_H * 0.2f), Vec2f(BUTTON_H * 0.2f, 0));
-
-
+			const float vehicle_button_x = vehicle_button_pos.x;
 			if(vehicle_buttons_visible)
 			{
-				summon_snowboard_button->setPos(Vec2f(vehicle_button_x, -min_max_y + BUTTON_W + 2*SPACING));
+				summon_snowboard_button->setPos(Vec2f(vehicle_button_x, vehicle_button_pos.y + BUTTON_H + SPACING));
 				summon_jetski_button  ->setPos(Vec2f(vehicle_button_x, summon_snowboard_button->rect.getMax().y + SPACING));
 				summon_boat_button    ->setPos(Vec2f(vehicle_button_x, summon_jetski_button->rect.getMax().y + SPACING));
 				summon_hovercar_button->setPos(Vec2f(vehicle_button_x, summon_boat_button->rect.getMax().y + SPACING));

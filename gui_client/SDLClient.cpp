@@ -27,6 +27,7 @@ Copyright Glare Technologies Limited 2024 -
 #include <opengl/TransformGizmo.h>
 #include <opengl/RenderStatsWidget.h>
 #include <opengl/GLMeshBuilding.h>
+#include <opengl/ui/GLUILineEdit.h>
 #include <indigo/TextureServer.h>
 #include <opengl/MeshPrimitiveBuilding.h>
 #include <utils/Exception.h>
@@ -79,6 +80,76 @@ Copyright Glare Technologies Limited 2024 -
 static void doOneMainLoopIter();
 
 
+GUIClient* gui_client = NULL;
+
+
+static GLUILineEdit* getKeyboardFocusLineEdit()
+{
+	if(!gui_client || !gui_client->gl_ui)
+		return NULL;
+	return dynamic_cast<GLUILineEdit*>(gui_client->gl_ui->getKeyboardFocusWidget().ptr());
+}
+
+
+#if EMSCRIPTEN
+// Mobile browsers only show their virtual keyboard while an HTML input element has focus.  So while a GLUILineEdit has
+// keyboard focus from a touch, show an HTML text input at the top of the page (where the keyboard won't cover it), and
+// copy its value to the line edit as it changes.  See virtualKeyboardTextChanged() etc. below.
+EM_JS(void, showVirtualKeyboard, (const char* initial_text), {
+	var input = document.getElementById('virtual_keyboard_input');
+	if(!input)
+	{
+		input = document.createElement('input');
+		input.id = 'virtual_keyboard_input';
+		input.type = 'text';
+		input.enterKeyHint = 'send'; // Label for the keyboard's enter key.  Android defaults to 'Go' for an input that isn't in a form.
+		input.style.cssText = 'position: fixed; left: 0; top: 0; width: 100%; box-sizing: border-box; padding: 8px; font-size: 16px; z-index: 1000; display: none;'; // A font size of at least 16px stops iOS zooming in on focus.
+
+		input.addEventListener('input', function(event) {
+			Module.ccall('virtualKeyboardTextChanged', null, ['string'], [input.value]);
+		});
+
+		input.addEventListener('keydown', function(event) {
+			if(event.key == 'Enter')
+			{
+				event.preventDefault();
+				Module._virtualKeyboardEnterPressed();
+				input.blur();
+			}
+			event.stopPropagation(); // Keep these away from window-level key listeners, such as the Ctrl+V one in main().  (SDL itself listens on the canvas, see SDL_HINT_EMSCRIPTEN_KEYBOARD_ELEMENT.)
+		});
+		input.addEventListener('keyup',    function(event) { event.stopPropagation(); });
+		input.addEventListener('keypress', function(event) { event.stopPropagation(); });
+
+		// When the input loses focus (keyboard dismissed, or a tap elsewhere), hide it and remove keyboard focus from the line edit,
+		// so that tapping the line edit again shows the input again.
+		input.addEventListener('blur', function(event) {
+			input.style.display = 'none';
+			window.scrollTo(0, 0); // Undo any scrolling the browser did to show the input above the keyboard.
+			Module._virtualKeyboardHidden();
+		});
+
+		document.body.appendChild(input);
+	}
+	input.value = UTF8ToString(initial_text);
+	input.style.display = 'block';
+	input.focus({ preventScroll: true }); // Don't scroll the page to show the input, it's at the top where the keyboard won't cover it.
+	input.setSelectionRange(input.value.length, input.value.length);
+});
+
+// Returns true if the primary pointing device is a finger, e.g. on phones and tablets.
+EM_JS(bool, primaryPointerIsCoarse, (), {
+	return window.matchMedia('(pointer: coarse)').matches;
+});
+
+EM_JS(void, hideVirtualKeyboard, (), {
+	var input = document.getElementById('virtual_keyboard_input');
+	if(input)
+		input.blur(); // The blur listener hides it.
+});
+#endif
+
+
 class SDLClientGLUICallbacks : public GLUICallbacks
 {
 public:
@@ -88,12 +159,23 @@ public:
 	{
 		//conPrint("startTextInput");
 		SDL_StartTextInput();
+#if EMSCRIPTEN
+		// Called when keyboard focus moves to a widget.  Only line edits take text, other widgets (e.g. drop-down lists) take keyboard focus for arrow keys etc.
+		GLUILineEdit* line_edit = getKeyboardFocusLineEdit();
+		if(line_edit && gui_client->last_input_was_touch)
+			showVirtualKeyboard(line_edit->getText().c_str());
+		else
+			hideVirtualKeyboard();
+#endif
 	}
 
 	virtual void stopTextInput()
 	{
 		//conPrint("stopTextInput");
 		SDL_StopTextInput();
+#if EMSCRIPTEN
+		hideVirtualKeyboard();
+#endif
 	}
 
 	virtual void setMouseCursor(MouseCursor cursor)
@@ -157,7 +239,6 @@ float sun_theta = Maths::pi<float>() / 4;
 StandardPrintOutput print_output;
 bool quit = false;
 
-GUIClient* gui_client = NULL;
 SDLUIInterface* sdl_ui_interface = NULL;
 
 Vec2i mouse_move_origin(0, 0);
@@ -536,7 +617,12 @@ int main(int argc, char** argv)
 
 
 
-		gui_client = new GUIClient(base_dir, appdata_path, parsed_args);
+#if EMSCRIPTEN
+		const bool is_probably_touch_device = primaryPointerIsCoarse();
+#else
+		const bool is_probably_touch_device = false;
+#endif
+		gui_client = new GUIClient(base_dir, appdata_path, parsed_args, is_probably_touch_device);
 		gui_client->opengl_engine = opengl_engine;
 
 		// Don't use lightmaps on mobile devices for now, to reduce RAM usage.
@@ -648,9 +734,7 @@ int main(int argc, char** argv)
 
 		gui_client->gl_ui->callbacks = new SDLClientGLUICallbacks();
 
-		// A high device_pixel_ratio indicates the UI is going to be very small unless it is scaled up a bit.
-		if(device_pixel_ratio > 2.f)
-			gui_client->gl_ui->setUIScale((float)device_pixel_ratio / 2.f);
+		// No UI scaling is needed for high device_pixel_ratio (mobile) devices: webclient.html's viewport meta tag makes CSS pixels device-independent pixels.
 
 
 
@@ -1115,6 +1199,8 @@ static void doOneMainLoopIter()
 		else if(e.type == SDL_MOUSEBUTTONDOWN)
 		{
 			gui_client->last_input_was_touch = (e.button.which == SDL_TOUCH_MOUSEID);
+			if(gui_client->last_input_was_touch)
+				gui_client->touchInputReceived();
 			if(!imgui_captures_mouse_ev)
 			{
 				// conPrint("SDL_MOUSEBUTTONDOWN, pos: " + Vec2i(e.button.x, e.button.y).toString() + ", clicks: " + toString(e.button.clicks));
@@ -1419,6 +1505,47 @@ void onPageHide()
 	if(gui_client && gui_client->client_thread)
 		gui_client->client_thread->kill(); // Closes the websocket.
 }
+
+
+#if EMSCRIPTEN
+// virtualKeyboardTextChanged, virtualKeyboardEnterPressed and virtualKeyboardHidden are called from the HTML input created in showVirtualKeyboard().
+extern "C" EMSCRIPTEN_KEEPALIVE
+void virtualKeyboardTextChanged(const char* text)
+{
+	GLUILineEdit* line_edit = getKeyboardFocusLineEdit();
+	if(line_edit)
+	{
+		line_edit->setText(text);
+
+		KeyEvent end_key_event; // Move the cursor to the end of the text.  Also updates the text widget and calls on_text_changed.
+		end_key_event.key = Key_End;
+		end_key_event.native_virtual_key = 0;
+		line_edit->handleKeyPressedEvent(end_key_event);
+	}
+}
+
+
+extern "C" EMSCRIPTEN_KEEPALIVE
+void virtualKeyboardEnterPressed()
+{
+	GLUILineEdit* line_edit = getKeyboardFocusLineEdit();
+	if(line_edit)
+	{
+		KeyEvent key_event;
+		key_event.key = Key_Return;
+		key_event.native_virtual_key = 0;
+		line_edit->handleKeyPressedEvent(key_event);
+	}
+}
+
+
+extern "C" EMSCRIPTEN_KEEPALIVE
+void virtualKeyboardHidden()
+{
+	if(gui_client && gui_client->gl_ui && getKeyboardFocusLineEdit())
+		gui_client->gl_ui->setKeyboardFocusWidget(NULL);
+}
+#endif
 
 
 // processFilePickerFile is called from JS code in webclient.html.

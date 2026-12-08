@@ -326,7 +326,7 @@ MainWindow::MainWindow(const std::string& base_dir_path_, const std::string& app
 	should_close(false),
 	closing(false),
 	main_timer_id(0),
-	gui_client(base_dir_path_, appdata_path_, args),
+	gui_client(base_dir_path_, appdata_path_, args, /*is probably touch device=*/false),
 	run_as_screenshot_slave(false),
 	taking_map_screenshot(false),
 	taking_gear_screenshot(false),
