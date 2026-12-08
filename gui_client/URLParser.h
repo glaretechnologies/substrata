@@ -29,6 +29,9 @@ struct URLParseResults
 	bool parsed_z;
 	bool parsed_heading;
 	bool parsed_parcel_uid;
+
+	bool low_memory;
+	bool parsed_low_memory;
 };
 
 

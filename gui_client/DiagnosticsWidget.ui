@@ -43,6 +43,13 @@
     </widget>
    </item>
    <item>
+    <widget class="QCheckBox" name="memoryDiagnosticsCheckBox">
+     <property name="text">
+      <string>Show memory details</string>
+     </property>
+    </widget>
+   </item>
+   <item>
     <widget class="QCheckBox" name="showWireframesCheckBox">
      <property name="text">
       <string>Show wireframes</string>

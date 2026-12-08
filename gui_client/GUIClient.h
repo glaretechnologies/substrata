@@ -230,7 +230,8 @@ public:
 
 	void startDownloadingResource(const URLString& url, const Vec4f& centroid_ws, float aabb_ws_longest_len, const DownloadingResourceInfo& resouce_info); // For every resource that the object uses (model, textures etc..), if the resource is not present locally, start downloading it.
 	
-	std::string getDiagnosticsString(bool do_graphics_diagnostics, bool do_physics_diagnostics, bool do_terrain_diagnostics, double last_timerEvent_CPU_work_elapsed, double last_updateGL_time);
+	std::string getDiagnosticsString(bool do_graphics_diagnostics, bool do_physics_diagnostics, bool do_terrain_diagnostics, bool do_memory_diagnostics, double last_timerEvent_CPU_work_elapsed, double last_updateGL_time);
+	std::string getMemoryDiagnosticsString();
 
 	// Builds the contents of the ImGUI info/diagnostics window.  Must be called between ImGui::NewFrame() and ImGui::Render().
 	// Used by both the SDL client (see SDLClient.cpp) and the Qt client (see GlWidget::paintGL() and MainWindow::buildImGuiUI()).  Just forwards to imgui_drawing.
@@ -1076,6 +1077,7 @@ public:
 
 	Reference<glare::FastPoolAllocator> texture_loaded_msg_allocator; // For TextureLoadedThreadMessage
 
+	bool low_memory_mode; // True on memory-constrained devices (e.g. mobile/iPad web clients), or when forced via ?low_memory=1 / --low_memory. Reduces GPU/CPU memory usage (disables offscreen renderbuffers, lightmaps, etc.).
 	bool use_lightmaps;
 	Timer retry_connection_timer;
 

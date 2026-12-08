@@ -9,6 +9,7 @@ Copyright Glare Technologies Limited 2024 -
 #include <networking/URL.h>
 #include <utils/Parser.h>
 #include <utils/Exception.h>
+#include <utils/StringUtils.h>
 #include <utils/ConPrint.h>
 #include <webserver/Escaping.h>
 
@@ -25,7 +26,9 @@ URLParseResults::URLParseResults()
 	parsed_y(false),
 	parsed_z(false),
 	parsed_heading(false),
-	parsed_parcel_uid(false)
+	parsed_parcel_uid(false),
+	low_memory(false),
+	parsed_low_memory(false)
 {}
 
 
@@ -135,6 +138,23 @@ void URLParser::processQueryKeyValues(const std::map<std::string, std::string>& 
 	{
 		res.sun_azimuth_angle = stringToDouble(query_keyvalues.find("sun_azimuth_angle")->second);
 		res.parsed_sun_azimuth_angle = true;
+	}
+
+	if(query_keyvalues.count("low_memory"))
+	{
+		const std::string val = ::toLowerCase(query_keyvalues.find("low_memory")->second);
+		if(val == "1" || val == "true")
+		{
+			res.low_memory = true;
+			res.parsed_low_memory = true;
+		}
+		else if(val == "0" || val == "false")
+		{
+			res.low_memory = false;
+			res.parsed_low_memory = true;
+		}
+		else
+			throw glare::Exception("Invalid low_memory query value '" + val + "' (expected 0, 1, true, or false).");
 	}
 }
 
@@ -360,6 +380,29 @@ void URLParser::test()
 	//testInvalidURL("sub://substrata.info/parcel");
 	testInvalidURL("sub://substrata.info/parcel/");
 	testInvalidURL("sub://substrata.info/parcel/a");
+
+	// Test low_memory query parameter
+	{
+		URLParseResults res = parseURL("sub://substrata.info/?low_memory=1");
+		testAssert(res.parsed_low_memory);
+		testAssert(res.low_memory);
+	}
+	{
+		URLParseResults res = parseURL("sub://substrata.info/?low_memory=true");
+		testAssert(res.parsed_low_memory);
+		testAssert(res.low_memory);
+	}
+	{
+		URLParseResults res = parseURL("sub://substrata.info/?low_memory=0");
+		testAssert(res.parsed_low_memory);
+		testAssert(!res.low_memory);
+	}
+	{
+		URLParseResults res = parseURL("sub://substrata.info/?low_memory=false");
+		testAssert(res.parsed_low_memory);
+		testAssert(!res.low_memory);
+	}
+	testInvalidURL("sub://substrata.info/?low_memory=maybe");
 }
 
 

@@ -232,6 +232,8 @@ public:
 	void insertSoundFile(const std::string& sound_file_path, SoundFileRef sound);
 	SoundFileRef getOrLoadSoundFile(const std::string& sound_file_path);
 	bool isSoundFileInserted(const std::string& sound_file_path) const;
+	size_t getNumSoundFiles() const { return sound_files.size(); }
+	size_t getSoundFilesMemUsageB() const;
 
 	static void test();
 private:

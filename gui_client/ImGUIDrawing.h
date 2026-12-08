@@ -44,6 +44,7 @@ private:
 	bool do_graphics_diagnostics;
 	bool do_physics_diagnostics;
 	bool do_terrain_diagnostics;
+	bool do_memory_diagnostics;
 
 	std::string last_diagnostics; // Computing the diagnostics string is relatively expensive, so don't do it every frame.
 	Timer diagnostics_timer; // Time since last_diagnostics was computed.

@@ -50,6 +50,8 @@ public:
 
 	void onResourceLoad(Reference<CurrentlyDownloadingResource> res, void* buffer, unsigned int buffer_size_B);
 	void onResourceError(Reference<CurrentlyDownloadingResource> res);
+
+	size_t getNumDownloadingResources() const { return downloading_resources.size(); }
 private:
 	GUIClient* gui_client;
 	ThreadSafeQueue<Reference<ThreadMessage> >* out_msg_queue;

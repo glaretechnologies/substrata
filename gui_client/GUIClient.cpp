@@ -221,6 +221,7 @@ GUIClient::GUIClient(const std::string& base_dir_path_, const std::string& appda
 	last_input_was_touch(false),
 	is_probably_touch_device(is_probably_touch_device_),
 	sent_perform_gesture_without_stop_gesture(false),
+	low_memory_mode(false),
 	use_lightmaps(true),
 	cur_loading_model_lod_level(-1),
 	ui_hidden(false),
@@ -11211,7 +11212,109 @@ void GUIClient::buildImGuiContent(double last_timerEvent_CPU_work_elapsed, doubl
 }
 
 
-std::string GUIClient::getDiagnosticsString(bool do_graphics_diagnostics, bool do_physics_diagnostics, bool do_terrain_diagnostics, double last_timerEvent_CPU_work_elapsed, double last_updateGL_time)
+std::string GUIClient::getMemoryDiagnosticsString()
+{
+	std::string msg;
+	msg += "------------Memory Summary------------\n";
+	msg += "low_memory_mode: " + boolToString(low_memory_mode) + "\n";
+
+	const size_t total_gpu_mem_B = OpenGLEngine::getTotalGPUMemAllocated();
+
+#if EMSCRIPTEN
+	const size_t total_memory = (size_t)EM_ASM_PTR(return HEAP8.length);
+	const uintptr_t dynamic_top = (uintptr_t)sbrk(0);
+	struct mallinfo meminfo = mallinfo();
+	const size_t free_memory = total_memory - dynamic_top + meminfo.fordblks;
+	const size_t total_used = dynamic_top - meminfo.fordblks;
+
+	msg += "WASM total memory (HEAP8): " + ::getMBSizeString(total_memory) + "\n";
+	msg += "WASM dynamic_top:          " + ::getMBSizeString((size_t)dynamic_top) + "\n";
+	msg += "WASM used / free:          " + ::getMBSizeString(total_used) + " / " + ::getMBSizeString(free_memory) + "\n";
+	msg += "GPU total allocated:       " + ::getMBSizeString(total_gpu_mem_B) + "\n";
+	msg += "Approx unified (WASM+GPU): " + ::getMBSizeString(total_memory + total_gpu_mem_B) + " (excl. Web Workers/JS)\n";
+#else
+	msg += "GPU total allocated:       " + ::getMBSizeString(total_gpu_mem_B) + "\n";
+#endif
+
+	if(opengl_engine.nonNull())
+	{
+		const GLMemUsage mem_usage = opengl_engine->getTotalMemUsage();
+		const size_t tex_usage_GPU_active = mem_usage.texture_gpu_usage - mem_usage.sum_unused_tex_gpu_usage;
+		const size_t tex_usage_CPU_active = mem_usage.texture_cpu_usage - mem_usage.sum_unused_tex_cpu_usage;
+
+		msg += "Textures count:            " + toString(opengl_engine->getNumUsedTextures()) + " / " + toString(opengl_engine->getNumUnusedTextures()) + " / " + toString(opengl_engine->getNumTotalTextures()) + " (active / cached / total)\n";
+		msg += "Textures GPU mem:          " + getMBSizeString(tex_usage_GPU_active) + " / " + getMBSizeString(mem_usage.sum_unused_tex_gpu_usage) + " / " + getMBSizeString(mem_usage.texture_gpu_usage) +
+			" (cap " + getMBSizeString(opengl_engine->getMaxTexGPUMemUsage()) + ")\n";
+		msg += "Textures CPU mem:          " + getMBSizeString(tex_usage_CPU_active) + " / " + getMBSizeString(mem_usage.sum_unused_tex_cpu_usage) + " / " + getMBSizeString(mem_usage.texture_cpu_usage) +
+			" (cap " + getMBSizeString(opengl_engine->getMaxTexCPUMemUsage()) + ")\n";
+		const std::string top_tex = opengl_engine->getTopTexturesDiagnostics(/*max_num_textures=*/15);
+		if(!top_tex.empty())
+		{
+			msg += "Top GPU textures:\n";
+			msg += top_tex;
+		}
+	}
+
+	if(pbo_pool || vbo_pool || index_vbo_pool)
+	{
+		const size_t staging_total_B =
+			(pbo_pool       ? pbo_pool->getTotalMemUsageB()       : 0) +
+			(vbo_pool       ? vbo_pool->getTotalMemUsageB()       : 0) +
+			(index_vbo_pool ? index_vbo_pool->getTotalMemUsageB() : 0);
+		msg += "Staging pools total:       " + getMBSizeString(staging_total_B) + "\n";
+		if(pbo_pool)
+			msg += "  pbo_pool:                " + pbo_pool->getDiagnostics() + "\n";
+		if(vbo_pool)
+			msg += "  vbo_pool:                " + vbo_pool->getDiagnostics() + "\n";
+		if(index_vbo_pool)
+			msg += "  index_vbo_pool:          " + index_vbo_pool->getDiagnostics() + "\n";
+	}
+
+	msg += this->mesh_manager.getDiagnostics();
+
+	if(resource_manager.nonNull())
+		msg += "Unused loaded buffers:     " + getMBSizeString(resource_manager->total_unused_loaded_buffer_size_B) + "\n";
+#if EMSCRIPTEN
+	msg += "Active HTTP downloads:     " + toString(emscripten_resource_downloader.getNumDownloadingResources()) + " (queue: " + toString(download_queue.size()) + ")\n";
+#endif
+	msg += "Pending queues:            load_item=" + toString(load_item_queue.size()) +
+		", loader_tasks=" + toString(model_and_texture_loader_task_manager.getNumUnfinishedTasks()) +
+		", msg_q=" + toString(msg_queue.size()) +
+		", sync_m/t=" + toString(model_loaded_messages_to_process.size()) + "/" + toString(texture_loaded_messages_to_process.size()) +
+		", async_m/t=" + toString(async_model_loaded_messages_to_process.size()) + "/" + toString(async_texture_loaded_messages_to_process.size()) + "\n";
+
+	msg += "Audio sound_files cache:   " + toString(audio_engine.getNumSoundFiles()) + " files (" + getMBSizeString(audio_engine.getSoundFilesMemUsageB()) + ")\n";
+	msg += "Stack / arena allocators:  stack=" + getNiceByteSize(stack_allocator.highWaterMark()) + "/" + getNiceByteSize(stack_allocator.size()) +
+		", arena=" + getNiceByteSize(arena_allocator.highWaterMark()) + "/" + getNiceByteSize(arena_allocator.arenaSizeB()) + "\n";
+	if(texture_server.nonNull())
+		msg += "texture_server mem:        " + getNiceByteSize(this->texture_server->getTotalMemUsage()) + "\n";
+
+	if(world_state.nonNull())
+	{
+		WorldStateLock lock(this->world_state->mutex);
+		msg += "WorldState counts:         objects=" + toString(world_state->objects.size()) +
+			", avatars=" + toString(world_state->avatars.size()) +
+			", lod_chunks=" + toString(world_state->lod_chunks.size()) + "\n";
+	}
+
+	{
+		const size_t main_threads = (opengl_engine.nonNull() && opengl_engine->getMainTaskManager()) ? opengl_engine->getMainTaskManager()->getNumThreads() : 0;
+		const size_t high_prio_threads = (opengl_engine.nonNull() && opengl_engine->getHighPriorityTaskManager()) ? opengl_engine->getHighPriorityTaskManager()->getNumThreads() : 0;
+		const size_t loader_threads = model_and_texture_loader_task_manager.getNumThreads();
+		msg += "TaskManager threads:       main=" + toString(main_threads) + ", high_prio=" + toString(high_prio_threads) + ", loader=" + toString(loader_threads) + "\n";
+	}
+
+	if(worker_allocator)
+	{
+		msg += "Worker allocator:          " + std::string(worker_allocator->getDiagnostics().c_str());
+	}
+
+	msg += "--------------------------------------\n";
+	return msg;
+}
+
+
+std::string GUIClient::getDiagnosticsString(bool do_graphics_diagnostics, bool do_physics_diagnostics, bool do_terrain_diagnostics, bool do_memory_diagnostics, double last_timerEvent_CPU_work_elapsed, double last_updateGL_time)
 {
 	std::string msg;
 
@@ -11276,20 +11379,8 @@ std::string GUIClient::getDiagnosticsString(bool do_graphics_diagnostics, bool d
 	msg += "---------------------\n";
 #endif
 
-#if EMSCRIPTEN
-	const size_t total_memory = (size_t)EM_ASM_PTR(return HEAP8.length);
-	const uintptr_t dynamic_top = (uintptr_t)sbrk(0);
-	struct mallinfo meminfo = mallinfo();
-	const size_t free_memory = total_memory - dynamic_top + meminfo.fordblks;
-	const size_t total_used = dynamic_top - meminfo.fordblks;
-
-	msg += "---------------------\n";
-	msg += "Emscripten total memory: " + ::getMBSizeString(total_memory) + "\n";
-	msg += "Emscripten dynamic_top:  " + ::getMBSizeString((size_t)dynamic_top) + "\n";
-	msg += "Emscripten free_memory:  " + ::getMBSizeString(free_memory) + "\n";
-	msg += "Emscripten total used mem:  " + ::getMBSizeString(total_used) + "\n";
-	msg += "---------------------\n";
-#endif
+	if(do_memory_diagnostics)
+		msg += getMemoryDiagnosticsString();
 
 	if(opengl_engine.nonNull() && do_graphics_diagnostics)
 	{
@@ -11354,6 +11445,8 @@ std::string GUIClient::getDiagnosticsString(bool do_graphics_diagnostics, bool d
 	msg += "model_and_texture_loader_task_manager unfinished tasks: " + toString(model_and_texture_loader_task_manager.getNumUnfinishedTasks()) + "\n";
 	msg += "model_loaded_messages_to_process: " + toString(model_loaded_messages_to_process.size()) + "\n";
 	msg += "texture_loaded_messages_to_process: " + toString(texture_loaded_messages_to_process.size()) + "\n";
+	msg += "async_model_loaded_messages_to_process: " + toString(async_model_loaded_messages_to_process.size()) + "\n";
+	msg += "async_texture_loaded_messages_to_process: " + toString(async_texture_loaded_messages_to_process.size()) + "\n";
 	msg += "stack allocator high water mark: " + getNiceByteSize(stack_allocator.highWaterMark()) + " / " + getNiceByteSize(stack_allocator.size()) + "\n";
 
 
@@ -17913,6 +18006,8 @@ std::string GUIClient::getCurrentWebClientURLPath() const
 		url_path += "&sun_azimuth_angle=" + doubleToStringNDecimalPlaces(this->last_url_parse_results.sun_azimuth_angle, 1);
 	if(this->last_url_parse_results.parsed_sun_vert_angle)
 		url_path += "&sun_vert_angle=" + doubleToStringNDecimalPlaces(this->last_url_parse_results.sun_vert_angle, 1);
+	if(this->last_url_parse_results.parsed_low_memory)
+		url_path += "&low_memory=" + std::string(this->last_url_parse_results.low_memory ? "1" : "0");
 
 	return url_path;
 }

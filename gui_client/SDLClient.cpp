@@ -328,6 +328,7 @@ int main(int argc, char** argv)
 		syntax["--testscreenshot"] = std::vector<ArgumentParser::ArgumentType>(); // Test screenshot taking
 		syntax["--no_MDI"] = std::vector<ArgumentParser::ArgumentType>(); // Disable MDI in graphics engine
 		syntax["--no_bindless"] = std::vector<ArgumentParser::ArgumentType>(); // Disable bindless textures in graphics engine
+		syntax["--low_memory"] = std::vector<ArgumentParser::ArgumentType>(); // Enable low memory mode (same as mobile/iPad)
 
 		std::vector<std::string> args;
 		for(int i=0; i<argc; ++i)
@@ -418,12 +419,35 @@ int main(int argc, char** argv)
 #endif
 
 #if EMSCRIPTEN
+		// Parse URL query params early so ?low_memory=1 / ?low_memory=0 can override low_memory_mode before GL/engine init.
+		URLParseResults early_url_parse_results;
+		{
+			char* search_str = getLocationSearch();
+			const std::string search(search_str);
+			free(search_str);
+			if(search.size() >= 1)
+			{
+				try
+				{
+					const std::map<std::string, std::string> queries = URL::parseQuery(search.substr(1));
+					URLParser::processQueryKeyValues(queries, early_url_parse_results);
+				}
+				catch(glare::Exception& e)
+				{
+					conPrint("Warning: error parsing URL query params: " + e.what());
+				}
+			}
+		}
+
 		// device_pixel_ratio > 1 is probably a mobile device
-		const bool low_memory_mode = device_pixel_ratio > 1.0;
+		bool low_memory_mode = device_pixel_ratio > 1.0;
+		if(early_url_parse_results.parsed_low_memory)
+			low_memory_mode = early_url_parse_results.low_memory;
+		conPrint("Using low memory mode: " + boolToString(low_memory_mode) + (early_url_parse_results.parsed_low_memory ? " (from URL query param)" : " (from device_pixel_ratio > 1.0)"));
 #else
-		const bool low_memory_mode = false;
-#endif
+		const bool low_memory_mode = parsed_args.isArgPresent("--low_memory");
 		conPrint("Using low memory mode: " + boolToString(low_memory_mode));
+#endif
 
 
 #if EMSCRIPTEN
@@ -624,6 +648,7 @@ int main(int argc, char** argv)
 #endif
 		gui_client = new GUIClient(base_dir, appdata_path, parsed_args, is_probably_touch_device);
 		gui_client->opengl_engine = opengl_engine;
+		gui_client->low_memory_mode = low_memory_mode;
 
 		// Don't use lightmaps on mobile devices for now, to reduce RAM usage.
 		if(low_memory_mode)
@@ -779,8 +804,8 @@ int main(int argc, char** argv)
 
 
 #if EMSCRIPTEN
-		// Just disable bloom on mobile devices, is not working properly, probably due to lack of floating point buffer formats or something similar.
-		const bool bloom = device_pixel_ratio <= 1.0;
+		// Just disable bloom in low_memory_mode / on mobile devices, is not working properly, probably due to lack of floating point buffer formats or something similar.
+		const bool bloom = !low_memory_mode;
 #else
 		const bool bloom = settings_store->getBoolValue("setting/bloom", /*default val=*/true);
 #endif
@@ -1504,6 +1529,20 @@ void onPageHide()
 {
 	if(gui_client && gui_client->client_thread)
 		gui_client->client_thread->kill(); // Closes the websocket.
+}
+
+
+// Callable from browser DevTools console as Module._printMemoryStats() to inspect CPU + GPU memory usage.
+extern "C"
+#if EMSCRIPTEN
+EMSCRIPTEN_KEEPALIVE
+#endif
+void printMemoryStats()
+{
+	if(gui_client)
+		conPrint("\n" + gui_client->getMemoryDiagnosticsString());
+	else
+		conPrint("printMemoryStats(): gui_client not initialised.");
 }
 
 

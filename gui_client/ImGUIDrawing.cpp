@@ -7,6 +7,7 @@ Copyright Glare Technologies Limited 2026 -
 
 
 #include "GUIClient.h"
+#include <utils/ConPrint.h>
 #include <utils/StringUtils.h>
 #include <imgui.h>
 
@@ -17,6 +18,7 @@ ImGUIDrawing::ImGUIDrawing(GUIClient* gui_client_)
 	do_graphics_diagnostics(false),
 	do_physics_diagnostics(false),
 	do_terrain_diagnostics(false),
+	do_memory_diagnostics(false),
 	first_draw(true)
 {
 }
@@ -168,14 +170,18 @@ void ImGUIDrawing::drawWindows(double last_timerEvent_CPU_work_elapsed, double l
 			if(ImGui::Checkbox("graphics", &do_graphics_diagnostics)) diag_changed = true;
 			if(ImGui::Checkbox("physics",  &do_physics_diagnostics))  diag_changed = true;
 			if(ImGui::Checkbox("terrain",  &do_terrain_diagnostics))  diag_changed = true;
+			if(ImGui::Checkbox("memory",   &do_memory_diagnostics))   diag_changed = true;
 
 			if((diagnostics_timer.elapsed() > 1.0) || diag_changed)
 			{
-				last_diagnostics = gui_client->getDiagnosticsString(do_graphics_diagnostics, do_physics_diagnostics, do_terrain_diagnostics, last_timerEvent_CPU_work_elapsed, last_updateGL_time);
+				last_diagnostics = gui_client->getDiagnosticsString(do_graphics_diagnostics, do_physics_diagnostics, do_terrain_diagnostics, do_memory_diagnostics, last_timerEvent_CPU_work_elapsed, last_updateGL_time);
 				diagnostics_timer.reset();
 			}
 
 			ImGui::Checkbox("show frame time graphs", &show_frame_time_graphs); // The client creates/destroys its RenderStatsWidgets to match this flag.
+
+			if(ImGui::Button("Print memory stats to console"))
+				conPrint("\n" + gui_client->getMemoryDiagnosticsString());
 
 			ImGui::TextUnformatted(last_diagnostics.c_str());
 		}

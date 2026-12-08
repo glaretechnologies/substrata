@@ -1026,6 +1026,16 @@ bool AudioEngine::isSoundFileInserted(const std::string& sound_file_path) const
 }
 
 
+size_t AudioEngine::getSoundFilesMemUsageB() const
+{
+	size_t sum = 0;
+	for(auto it = sound_files.begin(); it != sound_files.end(); ++it)
+		if(it->second.nonNull())
+			sum += it->second->buf->buffer.capacitySizeBytes();
+	return sum;
+}
+
+
 void AudioEngine::playOneShotSound(const std::string& sound_file_path, const Vec4f& pos)
 {
 	if(!initialised)
