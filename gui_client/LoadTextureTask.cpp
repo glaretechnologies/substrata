@@ -91,7 +91,7 @@ void LoadTextureTask::run(size_t thread_index)
 			// If effective_max_dim is set and we decoded an uncompressed image (or animated image sequence) larger than effective_max_dim, downscale it before mipmap/compression/upload.
 			if(effective_max_dim > 0 && !map.isType<CompressedImage>())
 			{
-				if(map.isType<ImageMapUInt8>() || map.isType<ImageMapFloat>() || map.isType<ImageMap<half, HalfComponentValueTraits> >() || map.isType<ImageMapSequenceUInt8>())
+				if(map.isType<ImageMapUInt8>() || map.isType<ImageMapUInt16>() || map.isType<ImageMapFloat>() || map.isType<ImageMap<half, HalfComponentValueTraits> >() || map.isType<ImageMapSequenceUInt8>())
 				{
 					const size_t W = map->getMapWidth();
 					const size_t H = map->getMapHeight();
