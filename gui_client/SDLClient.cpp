@@ -1507,6 +1507,15 @@ static void doOneMainLoopIter()
 	SDL_GL_SwapWindow(win);
 	FrameMark; // Tracy profiler
 
+#if EMSCRIPTEN
+	static bool hid_loading_overlay = false;
+	if(!hid_loading_overlay)
+	{
+		hid_loading_overlay = true;
+		EM_ASM({ if (window.hideLoadingOverlay) window.hideLoadingOverlay(); });
+	}
+#endif
+
 	last_updateGL_time = drawing_timer.elapsed();
 
 	time_since_last_frame->reset();
