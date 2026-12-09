@@ -612,11 +612,12 @@ int main(int argc, char** argv)
 		if(on_apple_device)
 			settings.use_multiple_phong_uniform_bufs = true; // Work around Mac OpenGL bug with changing the phong uniform buffer between rendering batches (see https://issues.chromium.org/issues/338348430)
 
-#if defined(EMSCRIPTEN)
-		settings.max_tex_CPU_mem_usage = 512 * 1024 * 1024ull;
-#endif
 		if(low_memory_mode)
+		{
+			settings.max_tex_GPU_mem_usage = 128 * 1024 * 1024ull;
+			settings.max_tex_CPU_mem_usage = 32  * 1024 * 1024ull;
 			settings.shadow_mapping_detail = OpenGLEngineSettings::ShadowMappingDetail_low;
+		}
 
 		opengl_engine = new OpenGLEngine(settings);
 

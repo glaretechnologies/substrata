@@ -155,7 +155,7 @@ In general all methods are called on the main thread (in particular meshDataBeca
 class MeshManager
 {
 public:
-	MeshManager();
+	explicit MeshManager(bool low_memory_mode);
 	~MeshManager();
 
 	void clear();
@@ -191,4 +191,8 @@ private:
 	uint64 mesh_GPU_mem_usage; // Running sum of GPU RAM used by inserted meshes.
 
 	uint64 shape_mem_usage; // Running sum of CPU RAM used by inserted physics shapes.
+
+	uint64 max_mesh_CPU_mem_usage;
+	uint64 max_mesh_GPU_mem_usage;
+	uint64 max_shape_mem_usage;
 };

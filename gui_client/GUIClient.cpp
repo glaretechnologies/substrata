@@ -191,6 +191,7 @@ GUIClient::GUIClient(const std::string& base_dir_path_, const std::string& appda
 #else
 	model_and_texture_loader_task_manager("model and texture loader task manager", /*num threads=*/myMax<size_t>(PlatformUtils::getNumLogicalProcessors() / 2, 1)),
 #endif
+	mesh_manager(low_memory_mode_),
 	//task_manager(NULL), // Currently just used for LODGeneration::generateLODTexturesForMaterialsIfNotPresent().
 	url_parcel_uid(-1),
 	go_to_world_spawn_pos(false),

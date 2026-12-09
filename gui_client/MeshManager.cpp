@@ -49,7 +49,7 @@ inline void MeshManager::checkRunningOnMainThread() const
 
 
 
-MeshManager::MeshManager()
+MeshManager::MeshManager(bool low_memory_mode)
 {
 #if !defined(EMSCRIPTEN)
 	main_thread_id = PlatformUtils::getCurrentThreadID();
@@ -57,6 +57,20 @@ MeshManager::MeshManager()
 	mesh_CPU_mem_usage = 0;
 	mesh_GPU_mem_usage = 0;
 	shape_mem_usage = 0;
+
+	// Max sizes for used + cached objects.  Unused objects are evicted in LRU order once total size exceeds these thresholds.
+	if(low_memory_mode)
+	{
+		max_mesh_CPU_mem_usage = 32ull * 1024ull * 1024ull;
+		max_mesh_GPU_mem_usage = 64ull * 1024ull * 1024ull;
+		max_shape_mem_usage    = 32ull * 1024ull * 1024ull;
+	}
+	else
+	{
+		max_mesh_CPU_mem_usage = 1024ull * 1024ull * 1024ull;
+		max_mesh_GPU_mem_usage = 1024ull * 1024ull * 1024ull;
+		max_shape_mem_usage    = 1024ull * 1024ull * 1024ull;
+	}
 }
 
 
@@ -212,23 +226,7 @@ void MeshManager::meshMemoryAllocatedChanged(const GLMemUsage& old_mem_usage, co
 
 void MeshManager::trimMeshMemoryUsage()
 {
-	// Max sizes for used + cached objects for determining cache size.  Objects will be removed from cache if the total size exceeds these thresholds.
-	// Use smaller sizes for Emscripten due to hard memory usage limits in the browser.
-#if EMSCRIPTEN
-	const size_t max_mesh_CPU_mem_usage = 512ull * 1024ull * 1024ull;
-#else
-	const size_t max_mesh_CPU_mem_usage = 1024ull * 1024ull * 1024ull;
-#endif
-
-	const size_t max_mesh_GPU_mem_usage = 1024ull * 1024ull * 1024ull;
-
-#if EMSCRIPTEN
-	const size_t max_shape_mem_usage    = 512ull * 1024ull * 1024ull;
-#else
-	const size_t max_shape_mem_usage    = 1024ull * 1024ull * 1024ull;
-#endif
-
-	// Remove textures from unused texture list until we are using <= max_tex_mem_usage
+	// Remove meshes from unused list until we are using <= max_mesh_CPU_mem_usage and max_mesh_GPU_mem_usage
 	while(((mesh_CPU_mem_usage > max_mesh_CPU_mem_usage) || (mesh_GPU_mem_usage > max_mesh_GPU_mem_usage)) && (model_URL_to_mesh_map.numUnusedItems() > 0))
 	{
 		URLString removed_key;
@@ -291,13 +289,13 @@ std::string MeshManager::getDiagnostics() const
 	msg += "---Mesh Manager---\n";
 	msg += "gl meshes:              " + toString(model_URL_to_mesh_map.numUsedItems()) + " / " + toString(model_URL_to_mesh_map.numUnusedItems()) + " / " + toString(model_URL_to_mesh_map.size()) + "    (active/cached/total)\n";
 
-	msg += "gl meshes CPU mem:      " + getMBSizeString(active_gl_mesh_usage.geom_cpu_usage) + " / " + getMBSizeString(mesh_usage_unused_CPU) + " / " + getMBSizeString(this->mesh_CPU_mem_usage) + "    (active/cached/total)\n";
+	msg += "gl meshes CPU mem:      " + getMBSizeString(active_gl_mesh_usage.geom_cpu_usage) + " / " + getMBSizeString(mesh_usage_unused_CPU) + " / " + getMBSizeString(this->mesh_CPU_mem_usage) + "    (active/cached/total, cap " + getMBSizeString(max_mesh_CPU_mem_usage) + ")\n";
 
-	msg += "gl meshes GPU mem:      " + getMBSizeString(active_gl_mesh_usage.geom_gpu_usage) +  + " / " + getMBSizeString(mesh_usage_unused_GPU) + " / " + getMBSizeString(this->mesh_GPU_mem_usage) + "    (active/cached/total)\n";
+	msg += "gl meshes GPU mem:      " + getMBSizeString(active_gl_mesh_usage.geom_gpu_usage) +  + " / " + getMBSizeString(mesh_usage_unused_GPU) + " / " + getMBSizeString(this->mesh_GPU_mem_usage) + "    (active/cached/total, cap " + getMBSizeString(max_mesh_GPU_mem_usage) + ")\n";
 
 	msg += "physics shapes:         " + toString(physics_shape_map.numUsedItems()) + " / " + toString(physics_shape_map.numUnusedItems()) + " / " + toString(physics_shape_map.size()) + "    (active/cached/total)\n";
 
-	msg += "physics shapes CPU mem: " + getMBSizeString(active_shape_mem) + " / " + getMBSizeString(shape_usage_unused) + " / " + getMBSizeString(this->shape_mem_usage) + "    (active/cached/total)\n";
+	msg += "physics shapes CPU mem: " + getMBSizeString(active_shape_mem) + " / " + getMBSizeString(shape_usage_unused) + " / " + getMBSizeString(this->shape_mem_usage) + "    (active/cached/total, cap " + getMBSizeString(max_shape_mem_usage) + ")\n";
 	msg += "-----------------\n";
 
 	//conPrint("MeshManager::getDiagnostics took " + timer.elapsedStringNSigFigs(4));
