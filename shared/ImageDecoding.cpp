@@ -26,7 +26,8 @@ Copyright Glare Technologies Limited 2022 -
 ImageDecoding::ImageDecodingOptions::ImageDecodingOptions()
 :	ETC_support(false),
 	max_num_pixels(std::numeric_limits<size_t>::max()),
-	max_dim(0)
+	max_dim(0),
+	allow_1_bit_image_map(false)
 {}
 
 
@@ -64,6 +65,7 @@ Reference<Map2D> ImageDecoding::decodeImageFromBuffer(const std::string& indigo_
 	{
 		PNGDecoder::PNGDecoderOptions png_options;
 		png_options.max_num_pixels = myMin(png_options.max_num_pixels, options.max_num_pixels);
+		png_options.allow_1_bit_image_map = options.allow_1_bit_image_map;
 		return PNGDecoder::decodeFromBuffer(texture_data_buf.data(), texture_data_buf.size(), mem_allocator, png_options);
 	}
 	// Disable TIFF loading until we fuzz it etc.

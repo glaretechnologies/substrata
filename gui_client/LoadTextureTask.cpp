@@ -14,6 +14,7 @@ Copyright Glare Technologies Limited 2019 -
 #include <graphics/GifDecoder.h>
 #include <graphics/WebPDecoder.h>
 #include <graphics/CompressedImage.h>
+#include <graphics/ImageMapUInt1.h>
 #include <graphics/imformatdecoder.h> // For ImFormatExcep
 #include <graphics/TextureProcessing.h>
 #include <opengl/OpenGLEngine.h>
@@ -84,6 +85,7 @@ void LoadTextureTask::run(size_t thread_index)
 				ImageDecoding::ImageDecodingOptions options;
 				options.ETC_support = opengl_engine->texture_compression_ETC_support;
 				options.max_dim = effective_max_dim;
+				options.allow_1_bit_image_map = is_terrain_map; // We want to allow tree mask maps to load as 1 bit per pixel images
 
 				map = ImageDecoding::decodeImageFromBuffer(/*base dir path (not used)=*/".", std::string(key), texture_data_buffer, worker_allocator.ptr(), options);
 			}
@@ -143,7 +145,11 @@ void LoadTextureTask::run(size_t thread_index)
 #endif
 
 			Reference<TextureData> texture_data;
-			if(const CompressedImage* compressed_img = dynamic_cast<const CompressedImage*>(map.ptr()))
+			if(map.isType<ImageMapUInt1>())
+			{
+				// CPU-only 1-bit terrain mask (e.g. tree mask PNG) — skip GPU texture building and upload.
+			}
+			else if(const CompressedImage* compressed_img = dynamic_cast<const CompressedImage*>(map.ptr()))
 			{
 				texture_data = compressed_img->texture_data; // If the image map just holds already compressed data, use it.
 			}
@@ -155,12 +161,12 @@ void LoadTextureTask::run(size_t thread_index)
 			}
 
 
-			if(hasExtension(key, "gif") && texture_data->totalCPUMemUsage() > 100000000)
+			if(texture_data.nonNull() && hasExtension(key, "gif") && texture_data->totalCPUMemUsage() > 100000000)
 			{
 				conPrint("Large gif texture data: " + toString(texture_data->totalCPUMemUsage()) + " B, " + std::string(key));
 			}
 
-			if(upload_thread)
+			if(upload_thread && texture_data.nonNull())
 			{
 				UploadTextureMessage* upload_msg = upload_thread->allocUploadTextureMessage();
 				upload_msg->tex_path = path;

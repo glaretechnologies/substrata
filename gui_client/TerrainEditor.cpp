@@ -10,6 +10,7 @@ Copyright Glare Technologies Limited 2026 -
 #include "../shared/WorldSettings.h"
 #include "../shared/ResourceManager.h"
 #include <graphics/PNGDecoder.h>
+#include <graphics/ImageMapUInt1.h>
 #include <graphics/SRGBUtils.h>
 #include <opengl/MeshPrimitiveBuilding.h>
 #include <maths/mathstypes.h>
@@ -316,7 +317,15 @@ void TerrainEditor::publishEdits(ResourceManager& resource_manager, const std::s
 		if(edited.tree_mask_map)
 		{
 			const std::string path = temp_dir + "/terrain_tree_mask_map_" + coords_suffix;
-			PNGDecoder::write(*edited.tree_mask_map, path);
+			const size_t W = edited.tree_mask_map->getWidth();
+			const size_t H = edited.tree_mask_map->getHeight();
+			ImageMapUInt1 tree_mask_1bit(W, H);
+			tree_mask_1bit.zero();
+			for(size_t y=0; y<H; ++y)
+			for(size_t x=0; x<W; ++x)
+				if(edited.tree_mask_map->getPixel(x, y)[0] >= 128)
+					tree_mask_1bit.setPixelValue(x, y, 1);
+			PNGDecoder::write(tree_mask_1bit, path);
 			section_spec->tree_mask_map_URL = resource_manager.copyLocalFileToResourceDirAndReturnURL(path);
 		}
 	}

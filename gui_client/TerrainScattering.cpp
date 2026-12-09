@@ -1860,7 +1860,7 @@ void TerrainScattering::updateGridScatterChunkWithComputeShader(int chunk_x_inde
 
 		if(section)
 		{
-			if(section->heightmap_gl_tex.nonNull())
+			if(section->heightmap_gl_tex && section->mask_gl_tex)
 			{
 				bindTextureUnitToSampler(*section->heightmap_gl_tex, /*texture unit index=*/0, terrain_height_map_location);
 				bindTextureUnitToSampler(*section->mask_gl_tex,      /*texture unit index=*/1, terrain_mask_tex_location);

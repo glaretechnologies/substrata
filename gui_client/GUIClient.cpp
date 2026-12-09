@@ -9725,7 +9725,14 @@ void GUIClient::handleMessages(double global_time, double cur_time)
 		{
 			Reference<TextureLoadedThreadMessage> loaded_msg = temp_msgs[msg_i].downcast<TextureLoadedThreadMessage>();
 			
-			if(opengl_upload_thread)
+			if(loaded_msg->texture_data.isNull() && loaded_msg->terrain_map.nonNull())
+			{
+				// CPU-only terrain map (e.g. 1-bit PNG tree mask loaded as ImageMapUInt1) — no GPU upload needed.
+				if(terrain_system)
+					terrain_system->handleTextureLoaded(loaded_msg->tex_path, loaded_msg->terrain_map);
+				textures_processing.erase(loaded_msg->tex_path);
+			}
+			else if(opengl_upload_thread)
 			{
 				// If we are using an OpenGLUploadThread, then LoadTextureTask etc will pass messages directly to the OpenGLUploadThread, instead 
 				// of sending a TextureLoadedThreadMessage back to this thread.

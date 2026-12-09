@@ -445,27 +445,32 @@ void TerrainSystem::handleTextureLoaded(const OpenGLTextureKey& path, const Map2
 	// conPrint("TerrainSystem::handleTextureLoaded(): path: '" + toStdString(path) + "'");
 	ZoneScoped; // Tracy profiler
 
-	assert(opengl_engine->isOpenGLTextureInsertedForKey(OpenGLTextureKey(path)));
+	const bool has_gl_tex = opengl_engine->isOpenGLTextureInsertedForKey(OpenGLTextureKey(path));
+	// For 1-bit CPU-only tree mask maps, we won't have loaded an OpenGL texture.
+	assert(map->uncompressedBitsPerChannel() == 1 || has_gl_tex);
 
 	bool terrain_needs_rebuild = false;
 
-	for(int i=0; i<4; ++i)
+	if(has_gl_tex)
 	{
-		if(spec.detail_col_map_paths[i] == path)
+		for(int i=0; i<4; ++i)
 		{
-			opengl_engine->setDetailTexture(i, opengl_engine->getTextureIfLoaded(OpenGLTextureKey(path)));
-		}
+			if(spec.detail_col_map_paths[i] == path)
+			{
+				opengl_engine->setDetailTexture(i, opengl_engine->getTextureIfLoaded(OpenGLTextureKey(path)));
+			}
 
-		if(spec.detail_height_map_paths[i] == path)
-		{
-			opengl_engine->setDetailHeightmap(i, opengl_engine->getTextureIfLoaded(OpenGLTextureKey(path)));
+			if(spec.detail_height_map_paths[i] == path)
+			{
+				opengl_engine->setDetailHeightmap(i, opengl_engine->getTextureIfLoaded(OpenGLTextureKey(path)));
 
-			detail_heightmaps[i] = map;
-		}
+				detail_heightmaps[i] = map;
+			}
 
-		if(spec.detail_normal_map_paths[i] == path)
-		{
-			opengl_engine->setDetailNormalMap(i, opengl_engine->getTextureIfLoaded(OpenGLTextureKey(path)));
+			if(spec.detail_normal_map_paths[i] == path)
+			{
+				opengl_engine->setDetailNormalMap(i, opengl_engine->getTextureIfLoaded(OpenGLTextureKey(path)));
+			}
 		}
 	}
 
@@ -474,13 +479,13 @@ void TerrainSystem::handleTextureLoaded(const OpenGLTextureKey& path, const Map2
 	{
 		TerrainDataSection& section = terrain_data_sections[x + y*TERRAIN_DATA_SECTION_RES];
 
-		if(section.heightmap_path == path)
+		if(has_gl_tex && section.heightmap_path == path)
 		{
 			section.heightmap = map;
 			section.heightmap_gl_tex = opengl_engine->getTextureIfLoaded(OpenGLTextureKey(path));
 			terrain_needs_rebuild = true;
 		}
-		if(section.mask_map_path == path)
+		if(has_gl_tex && section.mask_map_path == path)
 		{
 			section.maskmap = map;
 			section.mask_gl_tex = opengl_engine->getTextureIfLoaded(OpenGLTextureKey(path));
