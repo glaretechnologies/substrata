@@ -28,7 +28,9 @@ URLParseResults::URLParseResults()
 	parsed_heading(false),
 	parsed_parcel_uid(false),
 	low_memory(false),
-	parsed_low_memory(false)
+	parsed_low_memory(false),
+	imgui(false),
+	parsed_imgui(false)
 {}
 
 
@@ -95,6 +97,28 @@ URLParseResults URLParser::parseURL(const std::string& URL)
 }
 
 
+static void parseBoolQueryParam(const std::map<std::string, std::string>& query_keyvalues, const std::string& key, bool& val_out, bool& parsed_out)
+{
+	auto it = query_keyvalues.find(key);
+	if(it != query_keyvalues.end())
+	{
+		const std::string val = ::toLowerCase(it->second);
+		if(val == "1" || val == "true")
+		{
+			val_out = true;
+			parsed_out = true;
+		}
+		else if(val == "0" || val == "false")
+		{
+			val_out = false;
+			parsed_out = true;
+		}
+		else
+			throw glare::Exception("Invalid " + key + " query value '" + val + "' (expected 0, 1, true, or false).");
+	}
+}
+
+
 void URLParser::processQueryKeyValues(const std::map<std::string, std::string>& query_keyvalues, URLParseResults& res)
 {
 	if(query_keyvalues.count("x"))
@@ -140,22 +164,8 @@ void URLParser::processQueryKeyValues(const std::map<std::string, std::string>& 
 		res.parsed_sun_azimuth_angle = true;
 	}
 
-	if(query_keyvalues.count("low_memory"))
-	{
-		const std::string val = ::toLowerCase(query_keyvalues.find("low_memory")->second);
-		if(val == "1" || val == "true")
-		{
-			res.low_memory = true;
-			res.parsed_low_memory = true;
-		}
-		else if(val == "0" || val == "false")
-		{
-			res.low_memory = false;
-			res.parsed_low_memory = true;
-		}
-		else
-			throw glare::Exception("Invalid low_memory query value '" + val + "' (expected 0, 1, true, or false).");
-	}
+	parseBoolQueryParam(query_keyvalues, "low_memory", res.low_memory, res.parsed_low_memory);
+	parseBoolQueryParam(query_keyvalues, "imgui", res.imgui, res.parsed_imgui);
 }
 
 
@@ -403,6 +413,29 @@ void URLParser::test()
 		testAssert(!res.low_memory);
 	}
 	testInvalidURL("sub://substrata.info/?low_memory=maybe");
+
+	// Test imgui query parameter
+	{
+		URLParseResults res = parseURL("sub://substrata.info/?imgui=1");
+		testAssert(res.parsed_imgui);
+		testAssert(res.imgui);
+	}
+	{
+		URLParseResults res = parseURL("sub://substrata.info/?imgui=true");
+		testAssert(res.parsed_imgui);
+		testAssert(res.imgui);
+	}
+	{
+		URLParseResults res = parseURL("sub://substrata.info/?imgui=0");
+		testAssert(res.parsed_imgui);
+		testAssert(!res.imgui);
+	}
+	{
+		URLParseResults res = parseURL("sub://substrata.info/?imgui=false");
+		testAssert(res.parsed_imgui);
+		testAssert(!res.imgui);
+	}
+	testInvalidURL("sub://substrata.info/?imgui=maybe");
 }
 
 

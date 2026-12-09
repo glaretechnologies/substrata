@@ -32,6 +32,9 @@ struct URLParseResults
 
 	bool low_memory;
 	bool parsed_low_memory;
+
+	bool imgui;
+	bool parsed_imgui;
 };
 
 

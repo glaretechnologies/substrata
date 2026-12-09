@@ -40,12 +40,24 @@ void ImGUIDrawing::drawWindows(double last_timerEvent_CPU_work_elapsed, double l
 	if(first_draw)
 	{
 		ssao_enabled = gui_client->opengl_engine->isSSAOEnabled();
+		if(gui_client->settings)
+		{
+			do_graphics_diagnostics = gui_client->settings->getBoolValue("imgui/do_graphics_diagnostics", false);
+			do_physics_diagnostics  = gui_client->settings->getBoolValue("imgui/do_physics_diagnostics",  false);
+			do_terrain_diagnostics  = gui_client->settings->getBoolValue("imgui/do_terrain_diagnostics",  false);
+			do_memory_diagnostics   = gui_client->settings->getBoolValue("imgui/do_memory_diagnostics",   false);
+		}
 		first_draw = false;
 	}
 	//ImGui::ShowDemoWindow();
 
-	ImGui::SetNextWindowPos(ImVec2(400, 10), ImGuiCond_FirstUseEver);
-	ImGui::SetNextWindowSize(ImVec2(600, 900), ImGuiCond_FirstUseEver);
+	const ImVec2 display_size = ImGui::GetIO().DisplaySize;
+	const float win_w = (display_size.x > 0.f) ? myMin(600.f, myMax(200.f, display_size.x - 20.f)) : 600.f;
+	const float win_h = (display_size.y > 0.f) ? myMin(900.f, myMax(200.f, display_size.y - 20.f)) : 900.f;
+	const float win_x = (display_size.x > 0.f) ? myMin(400.f, myMax(10.f, display_size.x - win_w - 10.f)) : 400.f;
+	const float win_y = 10.f;
+	ImGui::SetNextWindowPos(ImVec2(win_x, win_y), ImGuiCond_FirstUseEver);
+	ImGui::SetNextWindowSize(ImVec2(win_w, win_h), ImGuiCond_FirstUseEver);
 	ImGui::SetNextWindowCollapsed(false, ImGuiCond_FirstUseEver);
 	if(ImGui::Begin("Info"))
 	{
@@ -167,10 +179,10 @@ void ImGUIDrawing::drawWindows(double last_timerEvent_CPU_work_elapsed, double l
 		if(ImGui::CollapsingHeader("Diagnostics"))
 		{
 			bool diag_changed = false;
-			if(ImGui::Checkbox("graphics", &do_graphics_diagnostics)) diag_changed = true;
-			if(ImGui::Checkbox("physics",  &do_physics_diagnostics))  diag_changed = true;
-			if(ImGui::Checkbox("terrain",  &do_terrain_diagnostics))  diag_changed = true;
-			if(ImGui::Checkbox("memory",   &do_memory_diagnostics))   diag_changed = true;
+			if(ImGui::Checkbox("graphics", &do_graphics_diagnostics)) { diag_changed = true; if(gui_client->settings) gui_client->settings->setBoolValue("imgui/do_graphics_diagnostics", do_graphics_diagnostics); }
+			if(ImGui::Checkbox("physics",  &do_physics_diagnostics))  { diag_changed = true; if(gui_client->settings) gui_client->settings->setBoolValue("imgui/do_physics_diagnostics",  do_physics_diagnostics); }
+			if(ImGui::Checkbox("terrain",  &do_terrain_diagnostics))  { diag_changed = true; if(gui_client->settings) gui_client->settings->setBoolValue("imgui/do_terrain_diagnostics",  do_terrain_diagnostics); }
+			if(ImGui::Checkbox("memory",   &do_memory_diagnostics))   { diag_changed = true; if(gui_client->settings) gui_client->settings->setBoolValue("imgui/do_memory_diagnostics",   do_memory_diagnostics); }
 
 			if((diagnostics_timer.elapsed() > 1.0) || diag_changed)
 			{

@@ -18030,6 +18030,8 @@ std::string GUIClient::getCurrentWebClientURLPath() const
 		url_path += "&sun_vert_angle=" + doubleToStringNDecimalPlaces(this->last_url_parse_results.sun_vert_angle, 1);
 	if(this->last_url_parse_results.parsed_low_memory)
 		url_path += "&low_memory=" + std::string(this->last_url_parse_results.low_memory ? "1" : "0");
+	if(this->last_url_parse_results.parsed_imgui)
+		url_path += "&imgui=" + std::string(this->last_url_parse_results.imgui ? "1" : "0");
 
 	return url_path;
 }

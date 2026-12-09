@@ -746,6 +746,9 @@ int main(int argc, char** argv)
 		}
 
 #endif
+		if(url_parse_results.parsed_imgui)
+			show_imgui_info_window = url_parse_results.imgui;
+
 		gui_client->connectToServer(url_parse_results);
 
 		gui_client->postConnectInitialise();
