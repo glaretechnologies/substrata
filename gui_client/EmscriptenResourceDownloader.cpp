@@ -21,10 +21,12 @@ Copyright Glare Technologies Limited 2024 -
 
 
 EmscriptenResourceDownloader::EmscriptenResourceDownloader()
-:	out_msg_queue(NULL),
+:	gui_client(nullptr),
+	out_msg_queue(nullptr),
 	port(0),
-	num_resources_downloading(NULL),
-	download_queue(NULL)
+	num_resources_downloading(nullptr),
+	download_queue(nullptr),
+	logged_buffer_limit_throttled(false)
 {
 }
 
@@ -142,14 +144,24 @@ void EmscriptenResourceDownloader::onResourceError(Reference<CurrentlyDownloadin
 
 void EmscriptenResourceDownloader::think()
 {
-	const int max_num_concurrent_downloads = 10;
-	const int max_total_unused_loaded_buffer_size_B = 256 * 1024 * 1024;
+	const bool low_memory_mode = gui_client && gui_client->low_memory_mode;
+	const size_t max_num_concurrent_downloads = low_memory_mode ? 4 : 10;
+	const int64 max_total_unused_loaded_buffer_size_B = low_memory_mode ? (32 * 1024 * 1024) : (256 * 1024 * 1024);
 
-	for(int i=0; i<10; ++i)
+	if(resource_manager->total_unused_loaded_buffer_size_B >= max_total_unused_loaded_buffer_size_B)
 	{
-		if(resource_manager->total_unused_loaded_buffer_size_B >= max_total_unused_loaded_buffer_size_B)
-			conPrint("EmscriptenResourceDownloader: resource_manager->total_unused_loaded_buffer_size_B >= max_total_unused_loaded_buffer_size_B");
+		if(!logged_buffer_limit_throttled)
+		{
+			conPrint("EmscriptenResourceDownloader: throttling downloads (total_unused_loaded_buffer_size_B = " +
+				getMBSizeString((size_t)resource_manager->total_unused_loaded_buffer_size_B) + " >= " + getMBSizeString((size_t)max_total_unused_loaded_buffer_size_B) + ")");
+			logged_buffer_limit_throttled = true;
+		}
+		return;
+	}
+	logged_buffer_limit_throttled = false;
 
+	for(size_t i=0; i<max_num_concurrent_downloads; ++i)
+	{
 		if((downloading_resources.size() < max_num_concurrent_downloads) &&
 			(resource_manager->total_unused_loaded_buffer_size_B < max_total_unused_loaded_buffer_size_B))
 		{

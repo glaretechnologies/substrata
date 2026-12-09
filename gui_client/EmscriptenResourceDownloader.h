@@ -62,4 +62,5 @@ private:
 	DownloadingResourceQueue* download_queue;
 
 	std::set<Reference<CurrentlyDownloadingResource>> downloading_resources;
+	bool logged_buffer_limit_throttled;
 };

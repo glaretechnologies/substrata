@@ -38,8 +38,11 @@ struct LoadedBuffer : public ThreadSafeRefCounted
 
 	void considerMemUsed()
 	{ 
-		(*total_unused_loaded_buffer_size_B) -= (int64)buffer_size;
-		is_used = true;
+		if(!is_used)
+		{
+			(*total_unused_loaded_buffer_size_B) -= (int64)buffer_size;
+			is_used = true;
+		}
 	}
 
 	void* buffer;
