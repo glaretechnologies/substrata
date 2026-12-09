@@ -998,7 +998,7 @@ static bool have_received_input = false;
 static bool tried_initialise_audio_engine = false;
 
 // Gesture detection for touch input, which has no right mouse button and typically no keyboard.  SDL sends touches as left mouse button events, with which == SDL_TOUCH_MOUSEID.
-// A touch held still for TOUCH_LONG_PRESS_TIME_S is sent to the UI as a right-button press, e.g. to open a context menu.  The rest of that touch is then ignored.
+// A touch held still for TOUCH_LONG_PRESS_TIME_S sends a context menu request to the UI.  If a widget accepts it, the initial left press is cancelled and the rest of that touch is ignored.
 // A short stationary touch tap on the 3D world (not accepted by UI, not dragged, and shorter than TOUCH_LONG_PRESS_TIME_S) triggers the 'use' action on release (equivalent to pressing E).
 static const double TOUCH_LONG_PRESS_TIME_S = 0.5;
 static const int TOUCH_LONG_PRESS_MAX_MOVE_PX = 10; // A touch that moves further than this from where it started is a drag, not a long-press or tap.
@@ -1365,28 +1365,34 @@ static void doOneMainLoopIter()
 	}
 
 
-	// If a touch has been held still for long enough, send it to the UI as a right-button press, e.g. to open a context menu.
+	// If a touch has been held still for long enough, send a context menu request to the UI.
+	// Only cancel the left press and ignore the rest of the touch if a widget actually handles the request,
+	// so holdable widgets without context menus (such as the movement D-pad) stay pressed.
 	if(touch_long_press_pending && ((Clock::getCurTimeRealSec() - touch_down_time) >= TOUCH_LONG_PRESS_TIME_S))
 	{
 		touch_long_press_pending = false;
-		touch_long_press_fired = true;
 		touch_tap_use_pending = false;
-
-		// Stop any camera rotation drag that the touch started.
-		if(doing_cam_rotate_mouse_drag)
-		{
-			SDL_SetRelativeMouseMode(SDL_FALSE);
-			doing_cam_rotate_mouse_drag = false;
-		}
-
-		gui_client->gl_ui->cancelMousePress(); // Cancel the left press from the start of the touch, so that e.g. a button under the touch isn't clicked when the touch is released.
 
 		MouseEvent mouse_event;
 		mouse_event.cursor_pos = touch_down_pos;
 		mouse_event.gl_coords = GLCoordsForGLWidgetPos(*opengl_engine, Vec2f((float)touch_down_pos.x, (float)touch_down_pos.y), canvas_drawable_pixels_per_css_pixels);
 		mouse_event.button = MouseButton::Right;
 		mouse_event.modifiers = convertSDLModifiers(SDL_GetModState());
-		gui_client->gl_ui->handleMousePress(mouse_event); // Only sent to the UI, not to the world, e.g. web views.
+		gui_client->gl_ui->handleContextMenuRequest(mouse_event); // Only sent to the UI, not to the world, e.g. web views.
+
+		if(mouse_event.accepted)
+		{
+			touch_long_press_fired = true;
+
+			// Stop any camera rotation drag that the touch started.
+			if(doing_cam_rotate_mouse_drag)
+			{
+				SDL_SetRelativeMouseMode(SDL_FALSE);
+				doing_cam_rotate_mouse_drag = false;
+			}
+
+			gui_client->gl_ui->cancelMousePress(); // Cancel the left press from the start of the touch, so that e.g. a button under the touch isn't clicked when the touch is released.
+		}
 	}
 
 
