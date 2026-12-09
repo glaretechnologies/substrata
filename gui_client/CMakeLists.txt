@@ -1274,19 +1274,20 @@ if(EMSCRIPTEN)
 	
 	# Note that a bunch of Emscripten C++ options are set in shared_cxx_settings.cmake as well.
 	
-	# Emscripten worker threads:
+	# Emscripten pre-warmed worker pool (sized for low_memory_mode startup;
+	# in normal mode, TaskManager::addThreads() ramps up the task managers 1 thread per frame
+	# in doOneMainLoopIter() once the main loop is running, and rare threads like StreamerThread
+	# / UploadResourceThread spawn on demand if needed):
 	# --------------------------
-	# main_task_manager:							8
-	# high_priority_task_manager:					8
-	# model_and_texture_loader_task_manager:		8
+	# main_task_manager:							2 (ramps up to 8 in normal mode)
+	# high_priority_task_manager:					2 (ramps up to 8 in normal mode)
+	# model_and_texture_loader_task_manager:		2 (ramps up to 8 in normal mode)
 	# ClientSenderThread							1
 	# ClientThread									1
 	# ResonanceThread								1
-	# StreamerThread								1
-	# UploadResourceThread							1
 	# GarbageDeleterThread							1
 	# 
-	# Total:										30
+	# Pre-warmed pool total:						10
 	
 	target_link_options(${CURRENT_TARGET} PRIVATE
 		"-sMIN_WEBGL_VERSION=2"
@@ -1298,7 +1299,8 @@ if(EMSCRIPTEN)
 		"-sMAXIMUM_MEMORY=4000MB" # Default is 2GB.
 		"-pthread"
 		"-sENVIRONMENT=web,worker" # Specify that the JS code only supports running in web/web workers.(Not node.js etc.)
-		"-sPTHREAD_POOL_SIZE=30" # See calculation above
+		"-sPTHREAD_POOL_SIZE=10" # See calculation above
+		"-sPTHREAD_POOL_SIZE_STRICT=0" # Allow spawning additional Workers on demand in normal mode or for rare threads without warning.
 		"-sSTACK_SIZE=262144"
 		"-sEXPORTED_RUNTIME_METHODS=ccall" # Needed to be able to call into C++ from JS.  Used in emscripten_browser_clipboard.
 		"-sEXPORTED_FUNCTIONS=_processFilePickerFile,_onPageHide,_printMemoryStats,_malloc,_free,_main"

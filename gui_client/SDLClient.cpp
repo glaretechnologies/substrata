@@ -81,6 +81,13 @@ static void doOneMainLoopIter();
 
 
 GUIClient* gui_client = NULL;
+static glare::TaskManager* main_task_manager = nullptr;
+static glare::TaskManager* high_priority_task_manager = nullptr;
+#if defined(EMSCRIPTEN)
+static size_t target_main_task_manager_num_threads = 0;
+static size_t target_high_priority_task_manager_num_threads = 0;
+static size_t target_loader_task_manager_num_threads = 0;
+#endif
 
 
 static GLUILineEdit* getKeyboardFocusLineEdit()
@@ -546,27 +553,32 @@ int main(int argc, char** argv)
 		// This is for doing work like texture compression and EXR loading, that will be created by LoadTextureTasks etc.
 		// Alloc these on the heap as Emscripten may have issues with stack-allocated objects before the emscripten_set_main_loop() call.
 #if defined(EMSCRIPTEN)
-		const size_t main_task_manager_num_threads = myClamp<size_t>(PlatformUtils::getNumLogicalProcessors(), 1, 8);
+		// Start with <= 2 threads per task manager so all startup threads fit in PTHREAD_POOL_SIZE=10.
+		// In normal (non-low-memory) mode, doOneMainLoopIter() adds threads up to the target counts below once the main loop is running.
+		const size_t main_task_manager_num_threads = myClamp<size_t>(PlatformUtils::getNumLogicalProcessors(), 1, 2);
+		target_main_task_manager_num_threads = myClamp<size_t>(PlatformUtils::getNumLogicalProcessors(), 1, low_memory_mode ? 2 : 8);
+		target_loader_task_manager_num_threads = myClamp<size_t>(PlatformUtils::getNumLogicalProcessors() / 2, 1, low_memory_mode ? 2 : 8);
 #else
 		const size_t main_task_manager_num_threads = myClamp<size_t>(PlatformUtils::getNumLogicalProcessors(), 1, 512);
 #endif
-		glare::TaskManager* main_task_manager = new glare::TaskManager("main task manager", main_task_manager_num_threads);
+		main_task_manager = new glare::TaskManager("main task manager", main_task_manager_num_threads);
 		main_task_manager->setThreadPriorities(MyThread::Priority_Lowest);
 
 
 		// Create high-priority task manager.
 		// For short, processor intensive tasks that the main thread depends on, such as computing animation data for the current frame, or executing Jolt physics tasks.
 #if defined(EMSCRIPTEN)
-		const size_t high_priority_task_manager_num_threads = myClamp<size_t>(PlatformUtils::getNumLogicalProcessors(), 1, 8);
+		const size_t high_priority_task_manager_num_threads = myClamp<size_t>(PlatformUtils::getNumLogicalProcessors(), 1, 2);
+		target_high_priority_task_manager_num_threads = myClamp<size_t>(PlatformUtils::getNumLogicalProcessors(), 1, low_memory_mode ? 2 : 8);
 #else
 		const size_t high_priority_task_manager_num_threads = myClamp<size_t>(PlatformUtils::getNumLogicalProcessors(), 1, 512);
 #endif
-		glare::TaskManager* high_priority_task_manager = new glare::TaskManager("high_priority_task_manager", high_priority_task_manager_num_threads);
+		high_priority_task_manager = new glare::TaskManager("high_priority_task_manager", high_priority_task_manager_num_threads);
 
 
 		//Reference<glare::Allocator> mem_allocator = new glare::GeneralMemAllocator(/*arena_size_B=*/2 * 1024 * 1024 * 1024ull);
 		Reference<glare::Allocator> mem_allocator = new glare::MallocAllocator();
-		Reference<glare::Allocator> worker_allocator = new glare::LimitedAllocator(/*max_size_B=*/512 * 1024 * 1024ull);
+		Reference<glare::Allocator> worker_allocator = new glare::LimitedAllocator(/*max_size_B=*/low_memory_mode ? (256 * 1024 * 1024ull) : (512 * 1024 * 1024ull));
 		//Reference<glare::Allocator> mem_allocator = new glare::MallocAllocator();
 
 
@@ -844,7 +856,9 @@ int main(int argc, char** argv)
 		EXRDecoder::clearTaskManager(); // Needs to be shut down before main_task_manager is destroyed as uses it.
 
 		delete high_priority_task_manager;
+		high_priority_task_manager = nullptr;
 		delete main_task_manager;
+		main_task_manager = nullptr;
 
 
 		GUIClient::staticShutdown();
@@ -1004,6 +1018,15 @@ static void doOneMainLoopIter()
 		gui_client->initAudioEngine();
 		tried_initialise_audio_engine = true;
 	}
+
+	// In normal (non-low-memory) mode, ramp up task manager threads from their initial <= 2 startup count,
+	// adding at most 1 Web Worker per frame so the main thread yields cleanly to the browser event loop between spawns.
+	if(main_task_manager && main_task_manager->getNumThreads() < target_main_task_manager_num_threads)
+		main_task_manager->addThreads(1);
+	else if(high_priority_task_manager && high_priority_task_manager->getNumThreads() < target_high_priority_task_manager_num_threads)
+		high_priority_task_manager->addThreads(1);
+	else if(gui_client && gui_client->model_and_texture_loader_task_manager.getNumThreads() < target_loader_task_manager_num_threads)
+		gui_client->model_and_texture_loader_task_manager.addThreads(1);
 #endif
 
 	CEF::doMessageLoopWork();
