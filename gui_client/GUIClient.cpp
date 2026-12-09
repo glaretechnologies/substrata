@@ -187,7 +187,7 @@ GUIClient::GUIClient(const std::string& base_dir_path_, const std::string& appda
 	last_model_and_tex_loading_time(0),
 	force_new_undo_edit(false),
 #if EMSCRIPTEN
-	// Start with <= 2 threads so all startup threads fit in PTHREAD_POOL_SIZE=9; SDLClient ramps this up in normal mode once the main loop is running.
+	// Start with <= 2 threads so all startup threads fit in PTHREAD_POOL_SIZE=9; SDLClient ramps this up in non-low-mem mode once the main loop is running.
 	model_and_texture_loader_task_manager("model and texture loader task manager", /*num threads=*/myClamp<uint32>(PlatformUtils::getNumLogicalProcessors() / 2, 1, 2)),
 #else
 	model_and_texture_loader_task_manager("model and texture loader task manager", /*num threads=*/myMax<size_t>(PlatformUtils::getNumLogicalProcessors() / 2, 1)),
