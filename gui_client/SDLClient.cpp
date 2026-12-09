@@ -553,7 +553,7 @@ int main(int argc, char** argv)
 		// This is for doing work like texture compression and EXR loading, that will be created by LoadTextureTasks etc.
 		// Alloc these on the heap as Emscripten may have issues with stack-allocated objects before the emscripten_set_main_loop() call.
 #if defined(EMSCRIPTEN)
-		// Start with <= 2 threads per task manager so all startup threads fit in PTHREAD_POOL_SIZE=10.
+		// Start with <= 2 threads per task manager so all startup threads fit in PTHREAD_POOL_SIZE=9.
 		// In normal (non-low-memory) mode, doOneMainLoopIter() adds threads up to the target counts below once the main loop is running.
 		const size_t main_task_manager_num_threads = myClamp<size_t>(PlatformUtils::getNumLogicalProcessors(), 1, 2);
 		target_main_task_manager_num_threads = myClamp<size_t>(PlatformUtils::getNumLogicalProcessors(), 1, low_memory_mode ? 2 : 8);

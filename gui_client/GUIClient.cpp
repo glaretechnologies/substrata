@@ -187,7 +187,7 @@ GUIClient::GUIClient(const std::string& base_dir_path_, const std::string& appda
 	last_model_and_tex_loading_time(0),
 	force_new_undo_edit(false),
 #if EMSCRIPTEN
-	// Start with <= 2 threads so all startup threads fit in PTHREAD_POOL_SIZE=10; SDLClient ramps this up in normal mode once the main loop is running.
+	// Start with <= 2 threads so all startup threads fit in PTHREAD_POOL_SIZE=9; SDLClient ramps this up in normal mode once the main loop is running.
 	model_and_texture_loader_task_manager("model and texture loader task manager", /*num threads=*/myClamp<uint32>(PlatformUtils::getNumLogicalProcessors() / 2, 1, 2)),
 #else
 	model_and_texture_loader_task_manager("model and texture loader task manager", /*num threads=*/myMax<size_t>(PlatformUtils::getNumLogicalProcessors() / 2, 1)),
@@ -435,10 +435,10 @@ void GUIClient::postConnectInitialise()
 #if !defined(EMSCRIPTEN)
 	// With Emscripten we use an ephemeral virtual file system, so no point in saving resource manager state to it.
 	save_resources_db_thread_manager.addThread(new SaveResourcesDBThread(resource_manager, resources_db_path));
-#endif
 
-
+	// We don't use GarbageDeleterThread with Emscripten.
 	garbage_deleter_thread_manager.addThread(new GarbageDeleterThread());
+#endif
 
 
 	// Add default avatar mesh as an external resource.
@@ -1146,7 +1146,9 @@ void GUIClient::shutdown()
 	resource_download_thread_manager.killThreadsBlocking();
 	net_resource_download_thread_manager.killThreadsBlocking();
 	save_resources_db_thread_manager.killThreadsBlocking();
+#if !EMSCRIPTEN
 	garbage_deleter_thread_manager.killThreadsBlocking();
+#endif
 	
 
 	model_and_texture_loader_task_manager.cancelAndWaitForTasksToComplete();
@@ -3691,7 +3693,9 @@ void GUIClient::removeObScriptingInfo(WorldObject* ob)
 	removeInstancesOfObject(ob);
 	if(ob->script_evaluator)
 	{
+#if !EMSCRIPTEN
 		sendWinterShaderEvaluatorToGarbageDeleterThread(ob->script_evaluator);
+#endif
 		ob->script_evaluator = NULL;
 		this->obs_with_scripts.erase(ob);
 	}
@@ -3853,7 +3857,9 @@ void GUIClient::handleScriptLoadedForObUsingScript(ScriptLoadedThreadMessage* lo
 	{
 		if(ob->script_evaluator)
 		{
+#if !EMSCRIPTEN
 			sendWinterShaderEvaluatorToGarbageDeleterThread(ob->script_evaluator);
+#endif
 			ob->script_evaluator = nullptr;
 		}
 
@@ -5969,8 +5975,13 @@ void GUIClient::processLoading(Timer& timer_event_timer)
 				index_vbo->updateData(/*offset=*/0, index_data.data(), index_data.size());
 				index_vbo->unbind();
 
+#if EMSCRIPTEN
+				// Freeing memory is very fast in Emscripten, so just do in this thread.
+				message->gl_meshdata->clearAndFreeGeometryMem();
+#else
 				// Free geometry memory in another thread to avoid blocking while memory is zeroed.
 				sendGeometryDataToGarbageDeleterThread(message->gl_meshdata);
+#endif
 
 
 				Reference<AsyncGeometryUploading> uploading_info = new AsyncGeometryUploading();
@@ -6102,6 +6113,7 @@ void GUIClient::processLoading(Timer& timer_event_timer)
 }
 
 
+#if !EMSCRIPTEN
 void GUIClient::sendGeometryDataToGarbageDeleterThread(const Reference<OpenGLMeshRenderData>& gl_meshdata)
 {
 	if(gl_meshdata->batched_mesh)
@@ -6149,6 +6161,7 @@ void GUIClient::sendWinterShaderEvaluatorToGarbageDeleterThread(const Reference<
 
 	this->garbage_deleter_thread_manager.enqueueMessage(msg);
 }
+#endif
 
 
 // For visualising physics ownership

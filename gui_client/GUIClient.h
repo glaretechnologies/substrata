@@ -625,7 +625,9 @@ public:
 	ThreadManager resource_download_thread_manager;
 	ThreadManager net_resource_download_thread_manager;
 	ThreadManager save_resources_db_thread_manager;
+#if !EMSCRIPTEN
 	ThreadManager garbage_deleter_thread_manager;
+#endif
 
 	glare::AtomicInt num_non_net_resources_downloading;
 	glare::AtomicInt num_net_resources_downloading;
