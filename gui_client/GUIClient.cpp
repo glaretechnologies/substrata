@@ -6586,6 +6586,9 @@ void GUIClient::timerEvent(const MouseCursorState& mouse_cursor_state)
 	
 	/*
 	Flow of loading models, textures etc.
+	Note on desktop Windows, loaded items are instead sent directly from LoadTextureTask and LoadModelTask to OpenGLUploadThread.
+	-------------------------------------
+
 
 	|
 	|	load_item_queue.enqueueItem()
@@ -6593,7 +6596,7 @@ void GUIClient::timerEvent(const MouseCursorState& mouse_cursor_state)
 	v
 	load_item_queue
 	|
-	|	code below to add items to model_and_texture_loader_task_manager
+	|	code immediately below: dequeue items, enqueue items to model_and_texture_loader_task_manager queue.
 	|
 	v
 	model_and_texture_loader_task_manager
@@ -6611,9 +6614,9 @@ void GUIClient::timerEvent(const MouseCursorState& mouse_cursor_state)
 	|	Code further below in timerEvent() reads messages from msg_queue, appends to texture_loaded_messages_to_process etc.
 	|
 	v
-	model_loaded_messages_to_process, texture_loaded_messages_to_process
+	model_loaded_messages_to_process, texture_loaded_messages_to_process, async_model_loaded_messages_to_process, async_texture_loaded_messages_to_process
 	|
-	|	Code to load OpenGL data to device mem
+	|	Code to load OpenGL data to device mem, either via PBOPool and VBOPool, if supported, or synchronously in small chunks.
 	|
 	v
 
@@ -6622,11 +6625,14 @@ void GUIClient::timerEvent(const MouseCursorState& mouse_cursor_state)
 	TracyPlot("load_item_queue.size()", (int64)load_item_queue.size());
 	TracyPlot("model_loaded_messages_to_process.size()", (int64)model_loaded_messages_to_process.size());
 	TracyPlot("texture_loaded_messages_to_process.size()", (int64)texture_loaded_messages_to_process.size());
+	TracyPlot("async_model_loaded_messages_to_process.size()", (int64)async_model_loaded_messages_to_process.size());
+	TracyPlot("async_texture_loaded_messages_to_process.size()", (int64)async_texture_loaded_messages_to_process.size());
 
-	
+	const size_t max_in_flight_load_tasks = low_memory_mode ? 8 : 32;
 	while(!load_item_queue.empty() &&  // While there are items to remove from the load item queue,
-		(model_and_texture_loader_task_manager.getNumUnfinishedTasks() < 32) &&  // and we don't have too many tasks queued and ready to be executed by the task manager
-		(msg_queue.size() + model_loaded_messages_to_process.size() + texture_loaded_messages_to_process.size() < 32) // And we don't have too many completed load tasks:
+		(model_and_texture_loader_task_manager.getNumUnfinishedTasks() < max_in_flight_load_tasks) &&  // and we don't have too many tasks queued and ready to be executed by the task manager
+		((msg_queue.size() + model_loaded_messages_to_process.size() + texture_loaded_messages_to_process.size() +
+			async_model_loaded_messages_to_process.size() + async_texture_loaded_messages_to_process.size()) < max_in_flight_load_tasks) // And we don't have too many completed load tasks:
 		)
 	{
 		// Pop a task from the load item queue, and pass it to the model_and_texture_loader_task_manager.
