@@ -129,6 +129,12 @@ std::string makeWebClientURL(bool tls, const std::string& hostname, const std::s
 }
 
 
+std::string makeNativeURL(const std::string& hostname, const std::string& world_name)
+{
+	return "sub://" + hostname + "/" + URLUtils::URLEscapeWorldName(world_name);
+}
+
+
 } // end namespace URLUtils
 
 
@@ -184,6 +190,12 @@ void URLUtils::test()
 	testEqual(makeWebClientURL(/*tls=*/true,  "substrata.info", "theuser"),              std::string("https://substrata.info/visit/theuser"));
 	testEqual(makeWebClientURL(/*tls=*/true,  "substrata.info", "theuser/cool world"),   std::string("https://substrata.info/visit/theuser/cool+world"));
 	testEqual(makeWebClientURL(/*tls=*/false, "localhost:8080", "theuser/bangers&mash"), std::string("http://localhost:8080/visit/theuser/bangers%26mash"));
+
+	//------------------------ Test makeNativeURL ----------------------------
+	testEqual(makeNativeURL("substrata.info", ""),                     std::string("sub://substrata.info/"));
+	testEqual(makeNativeURL("substrata.info", "theuser"),              std::string("sub://substrata.info/theuser"));
+	testEqual(makeNativeURL("substrata.info", "theuser/cool world"),   std::string("sub://substrata.info/theuser/cool+world"));
+	testEqual(makeNativeURL("localhost:8080", "theuser/bangers&mash"), std::string("sub://localhost:8080/theuser/bangers%26mash"));
 }
 
 #endif // BUILD_TESTS

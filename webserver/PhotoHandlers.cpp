@@ -446,7 +446,8 @@ void handlePhotoPageRequest(ServerAllWorldsState& world_state, WebDataStore& dat
 				const std::string pos_and_heading_part = "x=" + doubleToStringMaxNDecimalPlaces(pos.x, 1) + "&y=" + doubleToStringMaxNDecimalPlaces(pos.y, 1) + "&z=" + doubleToStringMaxNDecimalPlaces(pos.z, 2) + 
 					"&heading=" + doubleToStringNDecimalPlaces(heading_deg, 1);
 
-				const std::string sub_URL = "sub://" + hostname + "/" + URLUtils::URLEscapeWorldName(photo->world_name) + "?" + pos_and_heading_part;
+				const std::string sub_URL = URLUtils::makeNativeURL(hostname, photo->world_name) + 
+					"?" + pos_and_heading_part;
 				
 				const std::string webclient_URL = URLUtils::makeWebClientURL(request.tls_connection, hostname, photo->world_name) +
 					"?" + pos_and_heading_part;

@@ -82,7 +82,7 @@ void renderWorldPage(ServerAllWorldsState& world_state, const web::RequestInfo& 
 			const std::string webclient_URL = URLUtils::makeWebClientURL(request.tls_connection, hostname.str(), world_name);
 			page += "<p>Visit in web browser: <a href=\"" + webclient_URL + "\">" + web::Escaping::HTMLEscape(webclient_URL) + "</a></p>";
 
-			const std::string native_URL = "sub://" + hostname.str() + "/" + world_name;
+			const std::string native_URL = URLUtils::makeNativeURL(hostname.str(), world_name);
 			page += "<p>Visit in native app: <a href=\"" + native_URL + "\">" + web::Escaping::HTMLEscape(native_URL) + "</a></p>";
 
 			// Show photos taken in this world, newest first.

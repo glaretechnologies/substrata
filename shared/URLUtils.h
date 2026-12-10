@@ -29,6 +29,9 @@ std::string URLEscapeWorldName(const std::string& world_name);
 // "https://substrata.info/visit/theuser/cool+world" (if worldname is not empty)
 std::string makeWebClientURL(bool tls, const std::string& hostname, const std::string& world_name);
 
+// Make a URL like "sub://substrata.info/theuser/cool+world"
+std::string makeNativeURL(const std::string& hostname, const std::string& world_name);
+
 void test();
 
 } // end namespace URLUtils
