@@ -4110,6 +4110,7 @@ void WorkerThread::doRun()
 		try
 		{
 			writeErrorMessageToClient(socket, e.what());
+			socket->startGracefulShutdown(); // Tell the socket to send all queued data (including the error message)
 		}
 		catch(glare::Exception&) // The socket may be broken.
 		{}
