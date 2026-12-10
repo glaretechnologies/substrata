@@ -21,7 +21,6 @@ CameraController::CameraController()
 	base_move_speed   = 0.035;
 	base_rotate_speed = 0.005;
 
-	move_speed_scale = 1;
 	mouse_sensitivity_scale = 1;
 
 	invert_mouse = false;
@@ -249,12 +248,6 @@ void CameraController::setMouseSensitivity(double sensitivity)
 {
 	const double speed_base = (1 + std::sqrt(5.0)) * 0.5;
 	mouse_sensitivity_scale = (float)pow(speed_base, sensitivity);
-}
-
-
-void CameraController::setMoveScale(double move_scale)
-{
-	move_speed_scale = move_scale;
 }
 
 

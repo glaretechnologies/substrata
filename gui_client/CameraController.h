@@ -41,7 +41,6 @@ public:
 	void setFirstAndThirdPersonPositions(const Vec3d& pos); // Set first person position to pos, Set a suitable third-person target and camera position set back from pos.
 
 	void setMouseSensitivity(double sensitivity);
-	void setMoveScale(double move_scale); // Adjust camera movement speed based on world scale
 
 	void getWorldToCameraMatrix(Matrix4f& world_to_camera_matrix_out);
 
@@ -126,7 +125,7 @@ private:
 	Vec3d initialised_up;
 
 	double base_move_speed, base_rotate_speed;
-	double move_speed_scale, mouse_sensitivity_scale;
+	double mouse_sensitivity_scale;
 
 public:
 	double lens_sensor_dist, lens_shift_up, lens_shift_right;
