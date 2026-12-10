@@ -141,6 +141,7 @@ void WorkerThread::sendGetFileMessageIfNeeded(const URLString& resource_URL)
 }
 
 
+// The message is sent back to the client before the connection is closed, so must not contain internal details.
 class ExceptionWithErrMsgForUser : public glare::Exception
 {
 public:
@@ -148,19 +149,11 @@ public:
 };
 
 
-// Thrown when a client sends an invalid message.  The message is sent back to the client before the connection is closed, so must not contain internal details.
-class InvalidClientMessageExcep : public glare::Exception
-{
-public:
-	InvalidClientMessageExcep(const std::string& msg) : glare::Exception(msg) {}
-};
-
-
-// Throws an InvalidClientMessageExcep (closing the connection) if the UID is invalid.  For checking UIDs read from client messages.
+// Throws an ExceptionWithErrMsgForUser (closing the connection) if the UID is invalid.  For checking UIDs read from client messages.
 static void checkUIDIsValid(const UID& uid)
 {
 	if(!uid.valid())
-		throw InvalidClientMessageExcep("Invalid object UID in message.");
+		throw ExceptionWithErrMsgForUser("Invalid object UID in message.");
 }
 
 
@@ -1305,14 +1298,22 @@ void WorkerThread::doRun()
 			const std::string initial_world_name = socket->readStringLengthFirst(1000);
 			conPrintIfNotFuzzing("Client connecting to world '" + initial_world_name + "'...");
 			
+			// Look up the world
 			{
 				Lock lock(world_state->mutex);
+				auto world_res = world_state->world_states.find(initial_world_name);
+				if(world_res != world_state->world_states.end())
+				{
+					this->cur_world_state = world_res->second;
+					this->m_cur_world_state.store(cur_world_state.ptr(), std::memory_order_relaxed);
+				}
+			}
 
-				if(world_state->world_states.count(initial_world_name) == 0)
-					throw glare::Exception("Invalid world name '" + initial_world_name + "'.");
-
-				this->cur_world_state = world_state->world_states[initial_world_name];
-				m_cur_world_state.store(cur_world_state.ptr(), std::memory_order_relaxed);
+			if(this->cur_world_state.isNull()) // If no such world could be found:
+			{
+				// Send an error message to the client (while not holding the world mutex), then close the connection
+				writeToStream(UID(0), *socket); // The client is expecting an avatar UID next, write a dummy UID
+				throw ExceptionWithErrMsgForUser("Invalid world name '" + initial_world_name + "'.");
 			}
 
 			// Write avatar UID assigned to the connected client.
@@ -1476,7 +1477,7 @@ void WorkerThread::doRun()
 								WorldStateLock lock(world_state->mutex);
 
 								if(world_state->world_states.count(new_world_name) == 0)
-									throw glare::Exception("Invalid world name '" + new_world_name + "'.");
+									throw ExceptionWithErrMsgForUser("Invalid world name '" + new_world_name + "' - no such world found.");
 
 								this->cur_world_state = world_state->world_states[new_world_name];
 								m_cur_world_state.store(cur_world_state.ptr(), std::memory_order_relaxed);
@@ -4101,9 +4102,9 @@ void WorkerThread::doRun()
 		else
 			conPrint("Socket error: " + e.what());
 	}
-	catch(InvalidClientMessageExcep& e)
+	catch(ExceptionWithErrMsgForUser& e)
 	{
-		conPrintIfNotFuzzing("Invalid client message: " + e.what());
+		conPrintIfNotFuzzing("ExceptionWithErrMsgForUser: " + e.what());
 
 		// Tell the client why it is being disconnected.
 		try
