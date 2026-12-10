@@ -15,6 +15,7 @@ Copyright Glare Technologies Limited 2021 -
 #include "LoginHandlers.h"
 #include "WorldHandlers.h"
 #include "../server/ServerWorldState.h"
+#include "../shared/URLUtils.h"
 #include <ConPrint.h>
 #include <Exception.h>
 #include <Lock.h>
@@ -1021,7 +1022,7 @@ void renderAdminWorldsPage(ServerAllWorldsState& all_worlds_state, const web::Re
 		{
 			ServerWorldState* world_state = it->second.ptr();
 
-			page_out += "<div><a href=\"/world/" + WorldHandlers::URLEscapeWorldName(world_state->details.name) + "\">" + web::Escaping::HTMLEscape(world_state->details.name) + "</a>";
+			page_out += "<div><a href=\"/world/" + URLUtils::URLEscapeWorldName(world_state->details.name) + "\">" + web::Escaping::HTMLEscape(world_state->details.name) + "</a>";
 			page_out += " &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; Created: " + world_state->details.created_time.dayAndTimeStringUTC();
 			if(!world_state->details.description.empty())
 				page_out += " &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;  description: <i>" + web::Escaping::HTMLEscape(world_state->details.description.substr(0, 200)) + "</i>";

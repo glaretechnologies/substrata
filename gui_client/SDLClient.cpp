@@ -18,6 +18,7 @@ Copyright Glare Technologies Limited 2024 -
 #include "ModelLoading.h"
 #include "ImGUIDrawing.h"
 #include "CEF.h"
+#include "../shared/URLUtils.h"
 #include <maths/GeometrySampling.h>
 #include <graphics/FormatDecoderGLTF.h>
 #include <graphics/MeshSimplification.h>
@@ -696,14 +697,17 @@ int main(int argc, char** argv)
 		free(search_str);
 
 		// Parse location path to extract parcel ID if present.
+		if(location_path != "/webclient/webclient.html" && location_path != "/webclient.html") // Don't try and parse legacy URLs
 		{
 			Parser path_parser(location_path);
-			if(path_parser.parseString("/webclient/"))
+			if(path_parser.parseString("/webclient"))
 			{
 			}
-			else if(path_parser.parseString("/visit/"))
+			else if(path_parser.parseString("/visit"))
 			{
 			}
+
+			path_parser.parseChar('/'); // Parse '/' if present
 
 			if(path_parser.parseString("parcel/"))
 			{
@@ -712,6 +716,18 @@ int main(int argc, char** argv)
 				{
 					url_parse_results.parcel_uid = parcel_id;
 					url_parse_results.parsed_parcel_uid = true;
+				}
+			}
+			else
+			{
+				// Parse worldname, if present
+				try
+				{
+					url_parse_results.worldname = URLUtils::parseAndUnescapeWorldName(path_parser);
+				}
+				catch(glare::Exception& e)
+				{
+					conPrint("Failed to parse worldname from location: " + e.what());
 				}
 			}
 		}

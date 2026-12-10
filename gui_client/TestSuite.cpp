@@ -21,6 +21,7 @@ Copyright Glare Technologies Limited 2023 -
 #include "../shared/LODGeneration.h"
 #include "../shared/ImageDecoding.h"
 #include "../shared/SubstrataLuaScript.h"
+#include "../shared/URLUtils.h"
 #include "../physics/TreeTest.h"
 #include "../opengl/TextureLoading.h"
 #include "../opengl/OpenGLEngineTests.h"
@@ -167,6 +168,7 @@ void TestSuite::test()
 	const std::string base_dir_path = PlatformUtils::getResourceDirectoryPath();
 #endif
 
+	runTest([&]() { URLUtils::test(); });
 	runTest([&]() { PlatformUtils::testPlatformUtils(); });
 	runTest([&]() { LuaTests::test(); });
 	runTest([&]() { LuaUtils::test(); });

@@ -16,6 +16,7 @@ Copyright Glare Technologies Limited 2025 -
 #include "WebDataStore.h"
 #include "UploadedImageProcessing.h"
 #include "WorldHandlers.h"
+#include "../shared/URLUtils.h"
 #include "../server/ServerWorldState.h"
 #include "../server/Order.h"
 #include <ConPrint.h>
@@ -107,7 +108,7 @@ void renderEventPage(ServerAllWorldsState& world_state, const web::RequestInfo& 
 				else // Else if in personal world:
 				{
 					const std::string world_description = (event->world_name == creator_username) ? (creator_username + "'s personal world") : event->world_name;
-					page += "<tr><td class=\"event-datum-title\">Location:</td><td class=\"event-datum\"><a href=\"/world/" + WorldHandlers::URLEscapeWorldName(event->world_name) + "\">" + web::Escaping::HTMLEscape(world_description) + "</a></td></tr>\n";
+					page += "<tr><td class=\"event-datum-title\">Location:</td><td class=\"event-datum\"><a href=\"/world/" + URLUtils::URLEscapeWorldName(event->world_name) + "\">" + web::Escaping::HTMLEscape(world_description) + "</a></td></tr>\n";
 				}
 
 

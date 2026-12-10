@@ -32,6 +32,7 @@ Copyright Glare Technologies Limited 2022 -
 #include "../server/ServerWorldState.h"
 #include "../server/UserWebSession.h"
 #include "../server/SubEthTransaction.h"
+#include "../shared/URLUtils.h"
 #include "../ethereum/Signing.h"
 #include "../ethereum/Infura.h"
 #include <algorithm>
@@ -106,7 +107,7 @@ void renderUserAccountPage(ServerAllWorldsState& world_state, const web::Request
 			if(world->details.owner_id == logged_in_user->id)
 			{
 				page += "<div>\n";
-				page += "<a href=\"/world/" + WorldHandlers::URLEscapeWorldName(world->details.name) + "\">" + web::Escaping::HTMLEscape(world->details.name) + "</a>";
+				page += "<a href=\"/world/" + URLUtils::URLEscapeWorldName(world->details.name) + "\">" + web::Escaping::HTMLEscape(world->details.name) + "</a>";
 				page += "</div>\n";
 			}
 		}

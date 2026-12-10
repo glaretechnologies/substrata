@@ -14,6 +14,7 @@ Copyright Glare Technologies Limited 2025 -
 #include "WebServerResponseUtils.h"
 #include "LoginHandlers.h"
 #include "../server/ServerWorldState.h"
+#include "../shared/URLUtils.h"
 #include <ConPrint.h>
 #include <Exception.h>
 #include <Lock.h>
@@ -27,53 +28,6 @@ namespace WorldHandlers
 {
 
 
-// Parse world name from request URL path
-static std::string parseAndUnescapeWorldName(Parser& parser)
-{
-	int num_slashes_parsed = 0;
-	const size_t startpos = parser.currentPos();
-	while(parser.notEOF() && (
-		::isAlphaNumeric(parser.current()) || 
-		parser.current() == '$' || // Allow characters that can be present unescaped in a URL, see web::Escaping::URLEscape()
-		parser.current() == '-' ||
-		parser.current() == '_' ||
-		parser.current() == '.' ||
-		parser.current() == '!' ||
-		parser.current() == '*' ||
-		parser.current() == '\'' ||
-		parser.current() == '(' ||
-		parser.current() == ')' ||
-		parser.current() == ',' ||
-		parser.current() == '+' || // spaces are encoded as '+'
-		parser.current() == '%' || // Allow the escape encoding
-		(parser.current() == '/' && num_slashes_parsed == 0) // Allow the first slash only
-		)
-	)
-	{
-		if(parser.current() == '/')
-			num_slashes_parsed++;
-		parser.advance();
-	}
-	runtimeCheck((startpos <= parser.getTextSize()) && (parser.currentPos() >= startpos) && (parser.currentPos() <= parser.getTextSize()));
-	const std::string world_name(parser.getText() + startpos, parser.currentPos() - startpos);
-	return web::Escaping::URLUnescape(world_name);
-}
-
-
-std::string URLEscapeWorldName(const std::string& world_name)
-{
-	// Find first slash
-	std::size_t slash_pos = world_name.find_first_of('/');
-	if(slash_pos == std::string::npos)
-		return web::Escaping::URLEscape(world_name);
-	else
-	{
-		std::string res = web::Escaping::URLEscape(world_name.substr(0, slash_pos)) + "/";
-		if(slash_pos + 1 < world_name.size())
-			res += web::Escaping::URLEscape(world_name.substr(slash_pos + 1));
-		return res;
-	}
-}
 
 void renderWorldPage(ServerAllWorldsState& world_state, const web::RequestInfo& request, web::ReplyInfo& reply_info) // Shows a single world
 {
@@ -84,7 +38,7 @@ void renderWorldPage(ServerAllWorldsState& world_state, const web::RequestInfo& 
 		if(!parser.parseString("/world/"))
 			throw glare::Exception("Failed to parse /world/");
 
-		const std::string world_name = parseAndUnescapeWorldName(parser);
+		const std::string world_name = URLUtils::parseAndUnescapeWorldName(parser);
 		
 		std::string page;
 
@@ -125,7 +79,7 @@ void renderWorldPage(ServerAllWorldsState& world_state, const web::RequestInfo& 
 
 			//page += "<p>Access</p>\n";
 			const web::UnsafeString hostname = request.getHostHeader(); // Find the hostname the request was sent to
-			const std::string webclient_URL = (request.tls_connection ? std::string("https") : std::string("http")) + "://" + hostname.str() + "/visit?world=" + URLEscapeWorldName(world_name);
+			const std::string webclient_URL = URLUtils::makeWebClientURL(request.tls_connection, hostname.str(), world_name);
 			page += "<p>Visit in web browser: <a href=\"" + webclient_URL + "\">" + web::Escaping::HTMLEscape(webclient_URL) + "</a></p>";
 
 			const std::string native_URL = "sub://" + hostname.str() + "/" + world_name;
@@ -154,7 +108,7 @@ void renderWorldPage(ServerAllWorldsState& world_state, const web::RequestInfo& 
 			}
 
 			if(logged_in_user_is_world_owner) // Show edit link If the user is logged in and owns this world
-				page += "<br/><br/><div><a href=\"/edit_world/" + URLEscapeWorldName(world_name) + "\">Edit world</a></div>";
+				page += "<br/><br/><div><a href=\"/edit_world/" + URLUtils::URLEscapeWorldName(world_name) + "\">Edit world</a></div>";
 			
 		} // end lock scope
 
@@ -226,7 +180,7 @@ void renderEditWorldPage(ServerAllWorldsState& world_state, const web::RequestIn
 		if(!parser.parseString("/edit_world/"))
 			throw glare::Exception("Failed to parse /edit_world/");
 
-		const std::string world_name = parseAndUnescapeWorldName(parser);
+		const std::string world_name = URLUtils::parseAndUnescapeWorldName(parser);
 
 		std::string page = WebServerResponseUtils::standardHeader(world_state, request, "Edit world");
 		page += "<div class=\"main\">   \n";
@@ -346,7 +300,7 @@ void handleCreateWorldPost(ServerAllWorldsState& world_state, const web::Request
 		else if(redirect_back_to_create_page)
 			web::ResponseUtils::writeRedirectTo(reply_info, "/create_world");
 		else
-			web::ResponseUtils::writeRedirectTo(reply_info, "/world/" + URLEscapeWorldName(new_world_name));
+			web::ResponseUtils::writeRedirectTo(reply_info, "/world/" + URLUtils::URLEscapeWorldName(new_world_name));
 	}
 	catch(glare::Exception& e)
 	{
@@ -392,7 +346,7 @@ void handleEditWorldPost(ServerAllWorldsState& world_state, const web::RequestIn
 			}
 		} // End lock scope
 
-		web::ResponseUtils::writeRedirectTo(reply_info, "/world/" + URLEscapeWorldName(world_name));
+		web::ResponseUtils::writeRedirectTo(reply_info, "/world/" + URLUtils::URLEscapeWorldName(world_name));
 	}
 	catch(glare::Exception& e)
 	{
@@ -406,42 +360,8 @@ void handleEditWorldPost(ServerAllWorldsState& world_state, const web::RequestIn
 #if BUILD_TESTS
 
 
-void testParseAndUnescapeWorldName(const std::string& path, const std::string& expected_world_name)
-{
-	Parser parser(path);
-	const std::string world_name = parseAndUnescapeWorldName(parser);
-	testEqual(world_name, expected_world_name);
-}
-
-
 void test()
 {
-	//----------------------- Test URLEscapeWorldName -------------------------
-	testAssert(URLEscapeWorldName("") == "");
-	testAssert(URLEscapeWorldName("abc") == "abc");
-	testAssert(URLEscapeWorldName("a?b") == "a%3Fb");
-	testAssert(URLEscapeWorldName("a b") == "a+b"); // space is encoded with '+'
-	testAssert(URLEscapeWorldName("a?b/cd") == "a%3Fb/cd");
-	testAssert(URLEscapeWorldName("a?b/c?d") == "a%3Fb/c%3Fd"); // first slash is not escaped
-	testAssert(URLEscapeWorldName("a?b/cd/zz") == "a%3Fb/cd%2Fzz"); // Subsequent slashes are escaped
-	testAssert(URLEscapeWorldName("a?b/") == "a%3Fb/"); // check with no string after slash
-
-	//------------------------ Test parseAndUnescapeWorldName ----------------------------
-	testParseAndUnescapeWorldName("", "");
-	testParseAndUnescapeWorldName("abc", "abc");
-	testParseAndUnescapeWorldName("ab/cd", "ab/cd");
-	testParseAndUnescapeWorldName("ab/cd/ef", "ab/cd"); // second slash stops the parsing
-	testParseAndUnescapeWorldName("a+b", "a b");
-	testParseAndUnescapeWorldName("a%3Fb", "a?b");
-	testParseAndUnescapeWorldName("a%3Fb/c%3Fd", "a?b/c?d");
-
-	try
-	{
-		testParseAndUnescapeWorldName("a%3", "a?b/c?d"); // Truncated encoded char
-		failTest("Excep expected");
-	}
-	catch(glare::Exception& ) 
-	{}
 }
 
 

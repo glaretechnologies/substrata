@@ -16,6 +16,7 @@ Copyright Glare Technologies Limited 2025 -
 #include "WebServerResponseUtils.h"
 #include "LoginHandlers.h"
 #include "../server/ServerWorldState.h"
+#include "../shared/URLUtils.h"
 #include <maths/CheckedMaths.h>
 #include <ConPrint.h>
 #include <Exception.h>
@@ -427,7 +428,7 @@ void handlePhotoPageRequest(ServerAllWorldsState& world_state, WebDataStore& dat
 					page += "<a href=\"/parcel/" + toString(photo->parcel_id.value()) + "\">" + web::Escaping::HTMLEscape(parcel_title) + "</a>";
 				}
 				else
-					page += "<a href=\"/world/" + WorldHandlers::URLEscapeWorldName(photo->world_name) + "\">" + (photo->world_name.empty() ? "Main world" : web::Escaping::HTMLEscape(photo->world_name)) + "</a>";
+					page += "<a href=\"/world/" + URLUtils::URLEscapeWorldName(photo->world_name) + "\">" + (photo->world_name.empty() ? "Main world" : web::Escaping::HTMLEscape(photo->world_name)) + "</a>";
 
 				page += ", x: " + toString((int)photo->cam_pos.x) + ", y: " + toString((int)photo->cam_pos.y) + "</p>  \n";
 
@@ -445,10 +446,10 @@ void handlePhotoPageRequest(ServerAllWorldsState& world_state, WebDataStore& dat
 				const std::string pos_and_heading_part = "x=" + doubleToStringMaxNDecimalPlaces(pos.x, 1) + "&y=" + doubleToStringMaxNDecimalPlaces(pos.y, 1) + "&z=" + doubleToStringMaxNDecimalPlaces(pos.z, 2) + 
 					"&heading=" + doubleToStringNDecimalPlaces(heading_deg, 1);
 
-				const std::string sub_URL = "sub://" + hostname + "/" + WorldHandlers::URLEscapeWorldName(photo->world_name) + "?" + pos_and_heading_part;
+				const std::string sub_URL = "sub://" + hostname + "/" + URLUtils::URLEscapeWorldName(photo->world_name) + "?" + pos_and_heading_part;
 				
-				const std::string webclient_URL = (request.tls_connection ? std::string("https") : std::string("http")) + "://" + hostname + "/visit?world=" + WorldHandlers::URLEscapeWorldName(photo->world_name) + 
-					"&" + pos_and_heading_part;
+				const std::string webclient_URL = URLUtils::makeWebClientURL(request.tls_connection, hostname, photo->world_name) +
+					"?" + pos_and_heading_part;
 
 				page += "<p><a href=\"" + webclient_URL + "\">Visit location in web browser</a></p>";
 				page += "<p><a href=\"" + sub_URL + "\">Visit location in native app</a></p>";

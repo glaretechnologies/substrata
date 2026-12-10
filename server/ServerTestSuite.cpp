@@ -17,6 +17,7 @@ Copyright Glare Technologies Limited 2023 -
 #include "../shared/SubstrataLuaScript.h"
 #include "../shared/RateLimiter.h"
 #include "../shared/LODGeneration.h"
+#include "../shared/URLUtils.h"
 #include "../ethereum/RLP.h"
 #include "../ethereum/Signing.h"
 #include "../ethereum/Infura.h"
@@ -124,6 +125,7 @@ void ServerTestSuite::test()
 
 	Timer timer;
 
+	runTest([&]() { URLUtils::test();											});
 	runTest([&]() { glare::testLinearIterSet();											});
 	runTest([&]() { glare::testFastIterMap();											});
 	runTest([&]() { testHashMap();														});

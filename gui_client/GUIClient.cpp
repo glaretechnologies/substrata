@@ -56,6 +56,7 @@ Copyright Glare Technologies Limited 2024 -
 #include "KeyHelpUI.h"
 #include "../shared/VehiclesShared.h"
 #include "../shared/ProtocolStructs.h"
+#include "../shared/URLUtils.h"
 #include "GearInventoryUI.h"
 #include "CEF.h"
 #include <limits>
@@ -18017,18 +18018,29 @@ void GUIClient::loggedInButtonClicked()
 
 std::string GUIClient::getCurrentWebClientURLPath() const
 {
-	std::string url_path = "/visit?";
+	std::string url_path = "/visit";
 
 	if(!this->server_worldname.empty()) // Append world if != empty string.
-		url_path += "world=" + web::Escaping::URLEscape(this->server_worldname) + '&';
+	{
+		url_path += "/";
+		url_path += URLUtils::URLEscapeWorldName(this->server_worldname);
+	}
+
+	url_path += "?";
 
 	const Vec3d pos = this->cam_controller.getFirstPersonPosition();
 
 	const double heading_deg = Maths::doubleMod(::radToDegree(this->cam_controller.getAngles().x), 360.0);
 
 	// Use two decimal places for z coordinate so that when spawning, with gravity enabled initially, we have sufficient vertical resolution to be detected as on ground, so flying animation doesn't play.
-	url_path += "x=" + doubleToStringNDecimalPlaces(pos.x, 1) + "&y=" + doubleToStringNDecimalPlaces(pos.y, 1) + "&z=" + doubleToStringNDecimalPlaces(pos.z, 2) + 
-		"&heading=" + doubleToStringNDecimalPlaces(heading_deg, 1);
+	url_path += "x=";
+	url_path += doubleToStringNDecimalPlaces(pos.x, 1);
+	url_path += "&y=";
+	url_path += doubleToStringNDecimalPlaces(pos.y, 1);
+	url_path += "&z=";
+	url_path += doubleToStringNDecimalPlaces(pos.z, 2);
+	url_path += "&heading=";
+	url_path += doubleToStringNDecimalPlaces(heading_deg, 1);
 
 	// If the original URL had an explicit sun angle in it, keep it.
 	if(this->last_url_parse_results.parsed_sun_azimuth_angle)
