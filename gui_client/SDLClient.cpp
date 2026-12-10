@@ -51,6 +51,7 @@ Copyright Glare Technologies Limited 2024 -
 #include <SDL.h>
 #include <backends/imgui_impl_opengl3.h>
 #include <backends/imgui_impl_sdl2.h>
+#include <imgui_internal.h>
 #include <string>
 #if EMSCRIPTEN
 #include <emscripten.h>
@@ -603,6 +604,7 @@ int main(int argc, char** argv)
 
 		// Initialise ImGUI
 		ImGui::CreateContext();
+		ImGui::GetIO().ConfigWindowsMoveFromTitleBarOnly = true;
 		ImGui_ImplSDL2_InitForOpenGL(win, gl_context);
 		ImGui_ImplOpenGL3_Init();
 
@@ -660,6 +662,8 @@ int main(int argc, char** argv)
 #else
 		const bool is_probably_touch_device = false;
 #endif
+		if(is_probably_touch_device)
+			ImGui::GetStyle().ScrollbarSize = 28.f;
 		gui_client = new GUIClient(base_dir, appdata_path, parsed_args, is_probably_touch_device, low_memory_mode);
 		gui_client->opengl_engine = opengl_engine;
 
@@ -1023,6 +1027,30 @@ static bool touch_long_press_fired = false; // True after the long-press has bee
 static bool touch_tap_use_pending = false; // True while a touch on the 3D world is down that will trigger the 'use' action ('E') if released without dragging or long-pressing.
 static double touch_down_time = 0;
 static Vec2i touch_down_pos(0, 0);
+static bool imgui_captured_touch_press = false; // True while a touch that started on an ImGui window/popup is down.
+
+// On touch screens there is no hover before a press, and no cursor move away after release, so ImGui::GetIO().WantCaptureMouse
+// lags by a frame on touch-down and stays true after lifting a finger off an ImGui window.  Hit-test visible ImGui windows directly.
+static bool imguiCapturesTouchAtPos(float x, float y)
+{
+	ImGuiContext* ctx = ImGui::GetCurrentContext();
+	if(!ctx)
+		return false;
+	if(ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
+		return true;
+	const ImVec2 pos(x, y);
+	for(int i = 0; i < ctx->Windows.Size; ++i)
+	{
+		ImGuiWindow* w = ctx->Windows[i];
+		if(w->WasActive && !w->Hidden && !(w->Flags & ImGuiWindowFlags_NoInputs))
+		{
+			const ImRect r = w->Collapsed ? w->TitleBarRect() : w->Rect();
+			if(r.Contains(pos))
+				return true;
+		}
+	}
+	return false;
+}
 
 
 static void doOneMainLoopIter()
@@ -1077,7 +1105,13 @@ static void doOneMainLoopIter()
 	while(SDL_PollEvent(&e))
 	{
 		if(show_imgui_info_window)
+		{
+			// Ensure ImGui sees the exact touch coordinates on button down/up even if SDL didn't emit a preceding SDL_MOUSEMOTION.
+			if((e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) && (e.button.which == SDL_TOUCH_MOUSEID))
+				ImGui::GetIO().AddMousePosEvent((float)e.button.x, (float)e.button.y);
+
 			ImGui_ImplSDL2_ProcessEvent(&e); // Pass event onto ImGUI
+		}
 
 		const bool imgui_captures_mouse_ev    = show_imgui_info_window && ImGui::GetIO().WantCaptureMouse;
 		const bool imgui_captures_keyboard_ev = show_imgui_info_window && ImGui::GetIO().WantCaptureKeyboard;
@@ -1223,9 +1257,11 @@ static void doOneMainLoopIter()
 				}
 			}
 
-			const bool ignore_touch_motion = touch_long_press_fired && (e.motion.which == SDL_TOUCH_MOUSEID); // Ignore the rest of a touch after a long-press, e.g. so it doesn't rotate the camera.
+			const bool is_touch = (e.motion.which == SDL_TOUCH_MOUSEID);
+			const bool imgui_captures_this_ev = is_touch ? (show_imgui_info_window && imgui_captured_touch_press) : imgui_captures_mouse_ev;
+			const bool ignore_touch_motion = touch_long_press_fired && is_touch; // Ignore the rest of a touch after a long-press, e.g. so it doesn't rotate the camera.
 
-			if(!imgui_captures_mouse_ev && !ignore_touch_motion)
+			if(!imgui_captures_this_ev && !ignore_touch_motion)
 			{
 				if(doing_cam_rotate_mouse_drag && (e.motion.state & SDL_BUTTON_LMASK))
 				{
@@ -1261,17 +1297,22 @@ static void doOneMainLoopIter()
 		}
 		else if(e.type == SDL_MOUSEBUTTONDOWN)
 		{
-			gui_client->last_input_was_touch = (e.button.which == SDL_TOUCH_MOUSEID);
-			if(gui_client->last_input_was_touch)
+			const bool is_touch = (e.button.which == SDL_TOUCH_MOUSEID);
+			gui_client->last_input_was_touch = is_touch;
+			if(is_touch)
+			{
 				gui_client->touchInputReceived();
-			if(!imgui_captures_mouse_ev)
+				imgui_captured_touch_press = show_imgui_info_window && imguiCapturesTouchAtPos((float)e.button.x, (float)e.button.y);
+			}
+			const bool imgui_captures_this_ev = is_touch ? imgui_captured_touch_press : imgui_captures_mouse_ev;
+			if(!imgui_captures_this_ev)
 			{
 				// conPrint("SDL_MOUSEBUTTONDOWN, pos: " + Vec2i(e.button.x, e.button.y).toString() + ", clicks: " + toString(e.button.clicks));
 
 				SDL_GetMouseState(&mouse_move_origin.x, &mouse_move_origin.y);
 
 				// Start timing a possible long-press or short tap for a touch.
-				const bool is_touch_single_press = (e.button.which == SDL_TOUCH_MOUSEID) && (e.button.button == SDL_BUTTON_LEFT) && (e.button.clicks == 1);
+				const bool is_touch_single_press = is_touch && (e.button.button == SDL_BUTTON_LEFT) && (e.button.clicks == 1);
 				if(is_touch_single_press)
 				{
 					touch_long_press_pending = true;
@@ -1295,7 +1336,8 @@ static void doOneMainLoopIter()
 					if(!mouse_event.accepted)
 					{
 						//conPrint("Entering relative mouse mode to true...");
-						SDL_SetRelativeMouseMode(SDL_TRUE); // Hide mouse cursor and constrain to window and report relative mouse motion.
+						if(!is_touch) // Don't enter pointer-lock / relative mouse mode for touch input (no cursor to hide, and pointer lock breaks touch coordinates).
+							SDL_SetRelativeMouseMode(SDL_TRUE); // Hide mouse cursor and constrain to window and report relative mouse motion.
 						doing_cam_rotate_mouse_drag = true;
 
 						// If this is a touch on the 3D world (not UI, not dismissing a focused widget such as a context menu or text input, and not grabbing a gizmo),
@@ -1306,7 +1348,7 @@ static void doOneMainLoopIter()
 				}
 				else if(e.button.clicks >= 2) // Double click (or later click in a multi-click sequence):
 				{
-					if(e.button.which == SDL_TOUCH_MOUSEID)
+					if(is_touch)
 					{
 						touch_long_press_pending = false;
 						touch_long_press_fired = false;
@@ -1319,11 +1361,13 @@ static void doOneMainLoopIter()
 		}
 		else if(e.type == SDL_MOUSEBUTTONUP)
 		{
-			gui_client->last_input_was_touch = (e.button.which == SDL_TOUCH_MOUSEID);
+			const bool is_touch = (e.button.which == SDL_TOUCH_MOUSEID);
+			gui_client->last_input_was_touch = is_touch;
 			// If this is the end of a touch that was sent as a long-press, release the right button that the long-press pressed, instead of the left button.
-			const bool end_of_touch_long_press = touch_long_press_fired && (e.button.which == SDL_TOUCH_MOUSEID);
+			const bool end_of_touch_long_press = touch_long_press_fired && is_touch;
 			bool do_touch_tap_use = false;
-			if(e.button.which == SDL_TOUCH_MOUSEID)
+			const bool imgui_captures_this_ev = is_touch ? imgui_captured_touch_press : imgui_captures_mouse_ev;
+			if(is_touch)
 			{
 				if(touch_tap_use_pending && (e.button.button == SDL_BUTTON_LEFT) && ((Clock::getCurTimeRealSec() - touch_down_time) < TOUCH_LONG_PRESS_TIME_S))
 				{
@@ -1334,9 +1378,17 @@ static void doOneMainLoopIter()
 				touch_long_press_pending = false;
 				touch_long_press_fired = false;
 				touch_tap_use_pending = false;
+				imgui_captured_touch_press = false;
 			}
 
-			if(!imgui_captures_mouse_ev)
+			// Always end any camera rotation drag / relative mouse mode on release, even if the pointer ended over an ImGui window.
+			if(doing_cam_rotate_mouse_drag && e.button.clicks < 2)
+			{
+				SDL_SetRelativeMouseMode(SDL_FALSE);
+				doing_cam_rotate_mouse_drag = false;
+			}
+
+			if(!imgui_captures_this_ev)
 			{
 				MouseEvent mouse_event;
 				mouse_event.cursor_pos = Vec2i(e.button.x, e.button.y);
@@ -1346,12 +1398,6 @@ static void doOneMainLoopIter()
 				gui_client->gl_ui->handleMouseRelease(mouse_event);
 
 				// conPrint("SDL_MOUSEBUTTONUP, pos: " + Vec2i(e.button.x, e.button.y).toString() + ", clicks: " + toString(e.button.clicks));
-
-				if(e.button.clicks < 2) // If not the release from the second or later click in a multi-click (already implicitly handled in mouseDoubleClicked above)
-				{
-					SDL_SetRelativeMouseMode(SDL_FALSE);
-					doing_cam_rotate_mouse_drag = false;
-				}
 
 				if(do_touch_tap_use && !mouse_event.accepted)
 				{

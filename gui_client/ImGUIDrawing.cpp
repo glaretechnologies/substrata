@@ -61,6 +61,9 @@ void ImGUIDrawing::drawWindows(double last_timerEvent_CPU_work_elapsed, double l
 	ImGui::SetNextWindowCollapsed(false, ImGuiCond_FirstUseEver);
 	if(ImGui::Begin("Info"))
 	{
+		// Allow touch drag-scrolling anywhere on the window body (outside active widgets like scrollbars/combos).
+		if(gui_client->last_input_was_touch && ImGui::IsWindowHovered() && ImGui::IsMouseDragging(ImGuiMouseButton_Left) && !ImGui::IsAnyItemActive())
+			ImGui::SetScrollY(ImGui::GetScrollY() - ImGui::GetIO().MouseDelta.y);
 
 		ImGui::Checkbox("Draw chunks", &gui_client->draw_chunks);
 
