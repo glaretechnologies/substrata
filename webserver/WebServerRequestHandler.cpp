@@ -130,9 +130,13 @@ void WebServerRequestHandler::handleRequest(const web::RequestInfo& request, web
 				hostname = request.headers[i].value.str();
 		if(hostname != "localhost")
 		{
+			std::string query_str;
+			for(size_t i=0; i<request.URL_params.size(); ++i)
+				query_str += (i == 0 ? "?" : "&") + web::Escaping::URLEscape(request.URL_params[i].key) + "=" + web::Escaping::URLEscape(request.URL_params[i].value.str());
+
 			const std::string response = 
 				"HTTP/1.1 301 Redirect\r\n" // 301 = Moved Permanently
-				"Location: https://" + hostname + request.path + "\r\n"
+				"Location: https://" + hostname + request.path + query_str + "\r\n"
 				"Content-Length: 0\r\n"
 				"\r\n";
 			reply_info.socket->writeData(response.c_str(), response.size());
