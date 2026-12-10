@@ -74,7 +74,6 @@ void LoadTextureTask::run(size_t thread_index)
 #endif
 
 			// Load texture from disk and decode it.
-			const size_t effective_max_dim = is_terrain_map ? 0 : max_tex_dim;
 			Reference<Map2D> map;
 			if(hasExtension(key, "gif"))
 				map = GIFDecoder::decodeImageSequenceFromBuffer(texture_data_buffer.data(), texture_data_buffer.size(), worker_allocator.ptr());
@@ -84,28 +83,28 @@ void LoadTextureTask::run(size_t thread_index)
 			{
 				ImageDecoding::ImageDecodingOptions options;
 				options.ETC_support = opengl_engine->texture_compression_ETC_support;
-				options.max_dim = effective_max_dim;
+				options.max_dim = max_tex_dim;
 				options.allow_1_bit_image_map = is_terrain_map; // We want to allow tree mask maps to load as 1 bit per pixel images
 
 				map = ImageDecoding::decodeImageFromBuffer(/*base dir path (not used)=*/".", std::string(key), texture_data_buffer, worker_allocator.ptr(), options);
 			}
 
-			// If effective_max_dim is set and we decoded an uncompressed image (or animated image sequence) larger than effective_max_dim, downscale it before mipmap/compression/upload.
-			if(effective_max_dim > 0 && !map.isType<CompressedImage>())
+			// If max_tex_dim is set and we decoded an uncompressed image (or animated image sequence) larger than max_tex_dim, downscale it before mipmap/compression/upload.
+			if(max_tex_dim > 0 && !map.isType<CompressedImage>())
 			{
 				if(map.isType<ImageMapUInt8>() || map.isType<ImageMapUInt16>() || map.isType<ImageMapFloat>() || map.isType<ImageMap<half, HalfComponentValueTraits> >() || map.isType<ImageMapSequenceUInt8>())
 				{
 					const size_t W = map->getMapWidth();
 					const size_t H = map->getMapHeight();
-					if(W > effective_max_dim || H > effective_max_dim)
+					if(W > max_tex_dim || H > max_tex_dim)
 					{
-						const double scale = (double)effective_max_dim / (double)myMax(W, H);
+						const double scale = (double)max_tex_dim / (double)myMax(W, H);
 						size_t new_W = myMax<size_t>(1, (size_t)std::llround((double)W * scale));
 						size_t new_H = myMax<size_t>(1, (size_t)std::llround((double)H * scale));
-						if(tex_params.allow_compression && effective_max_dim >= 4 && new_W >= 4 && new_H >= 4)
+						if(tex_params.allow_compression && max_tex_dim >= 4 && new_W >= 4 && new_H >= 4)
 						{
 							// Round up to a multiple of 4 while resampling so the image is eligible for WebGL block compression (DXT/ETC) (e.g. 1024x683 -> 1024x684).
-							const size_t max_mult_4 = (effective_max_dim / 4) * 4;
+							const size_t max_mult_4 = (max_tex_dim / 4) * 4;
 							new_W = myMin<size_t>(Maths::roundUpToMultipleOfPowerOf2<size_t>(new_W, 4), max_mult_4);
 							new_H = myMin<size_t>(Maths::roundUpToMultipleOfPowerOf2<size_t>(new_H, 4), max_mult_4);
 						}

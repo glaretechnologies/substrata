@@ -74,7 +74,7 @@ public:
 	ResourceRef resource;
 	TextureParams tex_params;
 	bool is_terrain_map;
-	size_t max_tex_dim; // If > 0 (and !is_terrain_map), cap decoded texture width/height to max_tex_dim (via MIP-skipping for Basis/KTX/KTX2, or downscaling for uncompressed images).
+	size_t max_tex_dim; // If > 0, cap decoded texture width/height to max_tex_dim (via MIP-skipping for Basis/KTX/KTX2, or downscaling for uncompressed images).
 	Reference<LoadedBuffer> loaded_buffer; // For emscripten, load from memory buffer instead of from resource on disk.
 	Reference<glare::Allocator> worker_allocator;
 
