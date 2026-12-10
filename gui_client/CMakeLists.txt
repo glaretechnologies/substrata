@@ -1301,7 +1301,7 @@ if(EMSCRIPTEN)
 		"-sPTHREAD_POOL_SIZE=9" # See calculation above
 		"-sPTHREAD_POOL_SIZE_STRICT=0" # Allow spawning additional Workers on demand in normal mode or for rare threads without warning.
 		"-sSTACK_SIZE=262144"
-		"-sEXPORTED_RUNTIME_METHODS=ccall" # Needed to be able to call into C++ from JS.  Used in emscripten_browser_clipboard.
+		"-sEXPORTED_RUNTIME_METHODS=ccall,HEAPU8" # Needed to be able to call into C++ from JS (emscripten_browser_clipboard, webclient.html) and write picked file bytes into WASM memory (Emscripten 4.x+ no longer exports HEAPU8 by default).
 		"-sEXPORTED_FUNCTIONS=_processFilePickerFile,_onPageHide,_printMemoryStats,_malloc,_free,_main"
 		"-lwebsocket.js" # To use emscripten websockets API: https://emscripten.org/docs/porting/networking.html#emscripten-websockets-api
 		--use-preload-cache # Cache the preloaded data in IndexedDB for subsequent page visits.
