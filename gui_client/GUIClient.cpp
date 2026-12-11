@@ -14662,7 +14662,9 @@ static std::string makeURL(const std::string& server_hostname, const std::string
 }
 
 
-void GUIClient::visitSubURL(const std::string& URL, bool push_prev_URL_on_nav_stack, bool adjust_cur_URL_pos_back) // Visit a substrata 'sub://' URL.  Checks hostname and only reconnects if the hostname is different from the current one.
+// Visit a substrata 'sub://' URL.  Checks hostname and only reconnects if the hostname is different from the current one.
+// Called when a user uses an object with a sub:// target URL, or a user walks through a teleport, or a user presses the back button.
+void GUIClient::visitSubURL(const std::string& URL, bool push_prev_URL_on_nav_stack, bool adjust_cur_URL_pos_back) 
 {
 	if(push_prev_URL_on_nav_stack)
 	{
@@ -14721,6 +14723,10 @@ void GUIClient::visitSubURL(const std::string& URL, bool push_prev_URL_on_nav_st
 	{
 		changeToDifferentWorld(parse_res);
 	}
+
+	// When the player spawns, gravity will be turned off, so they don't e.g. fall through buildings before they have been loaded.
+	// Turn it on as soon as the player tries to move.
+	this->player_physics.setGravityEnabled(false);
 
 	// If we had a URL with a parcel UID, like sub://substrata.info/parcel/10, then look up the parcel to get its position, then go there.
 	// Note that this could fail if the parcels are not loaded yet.

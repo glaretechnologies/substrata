@@ -332,6 +332,8 @@ private:
 	bool allSelectedObjectsModifiable(const std::string& action); // Shows an error notification if not.
 public:
 	void deselectParcel();
+	// Visit a substrata 'sub://' URL.  Checks hostname and only reconnects if the hostname is different from the current one.
+	// Called when a user uses an object with a sub:// target URL, or a user walks through a teleport, or a user presses the back button.
 	void visitSubURL(const std::string& URL, bool push_cur_URL_on_nav_stack = true, bool adjust_cur_URL_pos_back = false); // Visit a substrata 'sub://' URL.  Checks hostname and only reconnects if the hostname is different from the current one.
 	GLObjectRef makeNameTagGLObject(const std::string& nametag);
 	GLObjectRef makeSpeakerGLObject();

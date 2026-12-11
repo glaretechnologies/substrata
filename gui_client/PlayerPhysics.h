@@ -77,6 +77,8 @@ public:
 	void setNoClipEnabled(bool enabled) { noclip_mode = enabled; }
 	bool noClipEnabled() const { return noclip_mode; }
 
+	// When the player spawns, gravity will be turned off, so they don't e.g. fall through buildings before they have been loaded.
+	// Turn it on as soon as the player tries to move.
 	void setGravityEnabled(bool enabled) { gravity_enabled = enabled; }
 	
 	bool onGroundRecently() const { return on_ground; }
