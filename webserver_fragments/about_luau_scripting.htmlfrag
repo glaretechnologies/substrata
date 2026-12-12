@@ -776,6 +776,9 @@ Resumes playback of the object's audio from the paused position.</span></div>
 <div class="code-attr"><span class="code-attr-code">isPlayingAudio()</span><span class="code-attr-descrip">
 Returns if the object is currently playing audio or not.</span></div>
 
+<div class="code-attr"><span class="code-attr-code">getAudioPlaybackTime() : number</span><span class="code-attr-descrip">
+Returns the current playback position of the object's audio in seconds (or 0 if no audio is loaded, or when called on the server).</span></div>
+
 
 <div class="code-func-definition" id="moveTo">object:moveTo(target_pos : Vec3d, duration : number, [easing : number], [onCompleted : function])</div>
 

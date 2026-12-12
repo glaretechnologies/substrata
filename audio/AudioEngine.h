@@ -115,12 +115,14 @@ public:
 
 	int sampling_rate;
 	
-	// Audio data can either be in buffer or shared_buffer.
+	// Buffered audio data can either be in buffer or shared_buffer.
+	// buffer is for audio data from a streaming source, that will be fed to Resonance
 	CircularBuffer<float> buffer; // Read from front, enqueue to back.  Used for type SourceType_Streaming only.
 	int64 EOF_marker_position; // Number of samples still to play in buffer before EOF is reached.  Set by StreamerThread.
+	uint64 cur_stream_sample_i; // Samples played since start/last loop.  Used for type SourceType_Streaming only.  Just used for getAudioPlaybackTime().
 
 	AudioBufferRef shared_buffer; // Used for SourceType_NonStreaming type only.
-	size_t cur_read_i; // Current read index in shared_buffer.
+	size_t cur_read_i; // Current read index in shared_buffer.  Used for type SourceType_NonStreaming only.
 
 	std::vector<MixSource> mix_sources; // If this is non-empty, this audio source mixes pitch-shifted and volume-scaled sounds together.  Used for type SourceType_Streaming.
 
@@ -230,6 +232,7 @@ public:
 	void stopPlayingAudio(AudioSource& source); // Stops the audio playing, but leaves the source in the engine.  Seeks to start and pauses the playback.
 	void pauseAudio(AudioSource& source); // Pauses the audio playing at its current position, leaving the source in the engine.
 	void resumeAudio(AudioSource& source); // Resumes playing a paused audio source from its current position.
+	double getAudioPlaybackTime(const AudioSource& source) const; // Returns current playback position in the audio stream, in seconds.
 
 	void setMasterVolume(float volume);
 

@@ -47,6 +47,7 @@ enum StringAtomEnum
 	Atom_stopAudio,
 	Atom_pauseAudio,
 	Atom_resumeAudio,
+	Atom_getAudioPlaybackTime,
 	Atom_playSound, // Play a sound identified by a resource URL
 	Atom_startPlayingAnimation,
 	Atom_getAnimationIndex,

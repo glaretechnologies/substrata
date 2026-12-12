@@ -66,7 +66,7 @@ namespace glare
 
 
 AudioSource::AudioSource()
-:	resonance_handle(INVALID_RESONANCE_HANDLE), cur_read_i(0), type(SourceType_NonStreaming), spatial_type(SourceSpatialType_Spatial), paused(false), looping(true), remove_on_finish(false), volume(1.f), mute_volume_factor(1.f), mute_change_start_time(-2), mute_change_end_time(-1), mute_vol_fac_start(1.f),
+:	resonance_handle(INVALID_RESONANCE_HANDLE), cur_stream_sample_i(0), cur_read_i(0), type(SourceType_NonStreaming), spatial_type(SourceSpatialType_Spatial), paused(false), looping(true), remove_on_finish(false), volume(1.f), mute_volume_factor(1.f), mute_change_start_time(-2), mute_change_end_time(-1), mute_vol_fac_start(1.f),
 	mute_vol_fac_end(1.f), pos(0,0,0,1), num_occlusions(0), userdata_1(0), occlusion_ignore_body_id(0xFFFFFFFFu), doppler_factor(1), smoothed_cur_level(0), sampling_rate(44100), EOF_marker_position(std::numeric_limits<int64>::max())
 {}
 
@@ -463,6 +463,7 @@ public:
 									{
 										// Copy data to temp_buf before we pop it from the source buffer.  NOTE: Could optimise by popping later, after we process the data, to avoid copying to temp_buf.
 										source->buffer.popFrontNItems(/*dest=*/temp_buf.data(), src_samples_needed);
+										source->cur_stream_sample_i += src_samples_needed;
 									}
 									else
 									{
@@ -471,6 +472,7 @@ public:
 										source->buffer.popFrontNItems(/*dest=*/temp_buf.data(), source_buf_size); // Copy the data that there is to temp_buf
 										for(size_t i=source_buf_size; i<src_samples_needed; ++i) // Pad the rest with zeroes.
 											temp_buf[i] = 0.f;
+										source->cur_stream_sample_i += source_buf_size; // Only count actual stream samples consumed, not zero-padded silence on underflow.
 									}
 								}
 							}
@@ -496,6 +498,11 @@ public:
 
 							source->EOF_marker_position -= (int64)src_samples_needed;
 							const bool stream_reached_EOF = source->EOF_marker_position <= 0;
+							if(source->looping && stream_reached_EOF)
+							{
+								source->cur_stream_sample_i = 0;
+								source->EOF_marker_position = std::numeric_limits<int64>::max();
+							}
 
 							const bool stop_source_playing = remove_source || (!source->looping && stream_reached_EOF);
 
@@ -777,6 +784,7 @@ void AudioEngine::seekToStartAndUnpauseAudio(AudioSource& source)
 	Lock lock(mutex);
 
 	source.cur_read_i = 0;
+	source.cur_stream_sample_i = 0;
 	source.paused = false;
 	//source.stream_reached_EOF = false;
 	source.EOF_marker_position = std::numeric_limits<int64>::max();
@@ -811,6 +819,7 @@ void AudioEngine::stopPlayingAudio(AudioSource& source)
 
 	// We will 'stop' the audio by seeking to the start and pausing
 	source.cur_read_i = 0;
+	source.cur_stream_sample_i = 0;
 	source.paused = true;
 	source.EOF_marker_position = std::numeric_limits<int64>::max();
 	source.buffer.clear();
@@ -888,6 +897,20 @@ void AudioEngine::resumeAudio(AudioSource& source)
 }
 
 
+double AudioEngine::getAudioPlaybackTime(const AudioSource& source) const
+{
+	Lock lock(mutex);
+
+	if(source.sampling_rate <= 0)
+		return 0.0;
+
+	if(source.type == AudioSource::SourceType_NonStreaming)
+		return (double)source.cur_read_i / (double)source.sampling_rate;
+	else
+		return (double)source.cur_stream_sample_i / (double)source.sampling_rate;
+}
+
+
 void AudioEngine::setMasterVolume(float volume)
 {
 	if(!initialised)
@@ -905,6 +928,7 @@ void AudioEngine::shutdown()
 	if(device)
 	{
 		ma_device_uninit(device);
+		delete device;
 		device = NULL;
 	}
 #else
@@ -1235,6 +1259,8 @@ AudioSourceRef AudioEngine::addSourceFromStreamingSoundFile(AddSourceFromStreami
 			AudioSourceRef first_source = *first_source_it;
 
 			source->buffer = first_source->buffer;
+			source->cur_stream_sample_i = first_source->cur_stream_sample_i;
+			source->EOF_marker_position = first_source->EOF_marker_position;
 		}
 
 		stream_to_source_map[streamer].insert(source); // Add this audio source as a user of this stream.
@@ -1285,7 +1311,7 @@ void glare::AudioEngine::test()
 	{
 		AudioEngine engine;
 		engine.init();
-		engine.setMasterVolume(0.01f);
+		engine.setMasterVolume(0.0001f);
 
 		PlatformUtils::Sleep(1000); // We mute the first second or so of output from Resonance due to a Resonance bug.
 
@@ -1359,7 +1385,11 @@ void glare::AudioEngine::test()
 
 			engine.addSource(source);
 
-			PlatformUtils::Sleep(2000);
+			for(int i=0; i<100; ++i)
+			{
+				PlatformUtils::Sleep(2000 / 100);
+				conPrint("sound playback time: " + toString(engine.getAudioPlaybackTime(*source)));
+			}
 
 			engine.removeSource(source);
 
@@ -1534,6 +1564,7 @@ void glare::AudioEngine::test()
 
 			AudioSourceRef source = engine.addSourceFromStreamingSoundFile(params, Vec4f(1,0,0,1));
 			testAssert(!source->isPlaying());
+			testAssert(engine.getAudioPlaybackTime(*source) == 0.0);
 
 			engine.seekToStartAndUnpauseAudio(*source);
 			testAssert(source->isPlaying());
@@ -1542,20 +1573,28 @@ void glare::AudioEngine::test()
 			engine.pauseAudio(*source);
 			testAssert(!source->isPlaying());
 			testAssert(engine.numActiveAudioSources() == 0);
+			const double paused_time = engine.getAudioPlaybackTime(*source);
+			testAssert(paused_time > 0.0);
+
+			PlatformUtils::Sleep(100);
+			testAssert(engine.getAudioPlaybackTime(*source) == paused_time); // Shouldn't advance while paused
 
 			engine.resumeAudio(*source);
 			testAssert(source->isPlaying());
 			testAssert(engine.numActiveAudioSources() == 1);
 			PlatformUtils::Sleep(200);
+			testAssert(engine.getAudioPlaybackTime(*source) > paused_time);
 
 			engine.stopPlayingAudio(*source);
 			testAssert(!source->isPlaying());
 			testAssert(engine.numActiveAudioSources() == 0);
+			testAssert(engine.getAudioPlaybackTime(*source) == 0.0);
 
 			// Play again after stopping
 			engine.seekToStartAndUnpauseAudio(*source);
 			testAssert(source->isPlaying());
 			PlatformUtils::Sleep(200);
+			testAssert(engine.getAudioPlaybackTime(*source) > 0.0);
 
 			engine.removeSource(source);
 

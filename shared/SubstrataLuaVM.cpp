@@ -84,6 +84,7 @@ static StringAtom string_atoms[] =
 	StringAtom({"stopAudio",				Atom_stopAudio,					}),
 	StringAtom({"pauseAudio",				Atom_pauseAudio,				}),
 	StringAtom({"resumeAudio",				Atom_resumeAudio,				}),
+	StringAtom({"getAudioPlaybackTime",		Atom_getAudioPlaybackTime,		}),
 	StringAtom({"playSound",				Atom_playSound,					}),
 	StringAtom({"startPlayingAnimation",	Atom_startPlayingAnimation,		}),
 	StringAtom({"getAnimationIndex",		Atom_getAnimationIndex,			}),
@@ -1471,6 +1472,32 @@ static int resumeAudio(lua_State* state)
 }
 
 
+// Returns the current audio playback position in seconds, or 0 if not loaded / on server.
+static int getAudioPlaybackTime(lua_State* state)
+{
+	// arg 1: ob : WorldObject
+
+	LuaUtils::checkNumArgs(state, /*num_args_required*/1);
+
+	double playback_time = 0.0;
+#if GUI_CLIENT
+	
+	// Get object UID
+	const UID ob_uid((uint64)LuaUtils::getTableNumberField(state, /*table index=*/1, "uid"));
+
+	SubstrataLuaScript* sub_lua_script = getSubstrataLuaScript(state);
+
+	WorldObject* ob = getWorldObjectForUID(sub_lua_script, ob_uid);
+
+	if(ob->audio_source)
+		playback_time = sub_lua_script->gui_client->audio_engine.getAudioPlaybackTime(*ob->audio_source);
+#endif
+
+	lua_pushnumber(state, playback_time);
+	return 1; // Count of returned values
+}
+
+
 static int playSound(lua_State* state)
 {
 	// arg 1: ob : WorldObject
@@ -1951,6 +1978,10 @@ static int worldObjectClassIndexMetaMethod(lua_State* state)
 	case Atom_resumeAudio:
 		assert(stringEqual(key_str, "resumeAudio"));
 		lua_pushcfunction(state, resumeAudio, "resumeAudio");
+		break;
+	case Atom_getAudioPlaybackTime:
+		assert(stringEqual(key_str, "getAudioPlaybackTime"));
+		lua_pushcfunction(state, getAudioPlaybackTime, "getAudioPlaybackTime");
 		break;
 	case Atom_playSound:
 		assert(stringEqual(key_str, "playSound"));

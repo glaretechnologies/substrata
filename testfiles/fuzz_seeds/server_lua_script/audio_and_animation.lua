@@ -3,6 +3,7 @@ this_object:playAudio()
 print(tostring(this_object:isPlayingAudio()))
 this_object:pauseAudio()
 this_object:resumeAudio()
+print(tostring(this_object:getAudioPlaybackTime()))
 this_object:stopAudio()
 this_object.audio_source_url = 'sound.mp3'
 this_object.audio_loop = true

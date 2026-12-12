@@ -29,6 +29,7 @@
 ":stopAudio()"
 ":pauseAudio()"
 ":resumeAudio()"
+":getAudioPlaybackTime()"
 ":playSound("
 ":startPlayingAnimation("
 ":getAnimationIndex("
