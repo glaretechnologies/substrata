@@ -263,7 +263,7 @@ void TestSuite::test()
 	runTest([&]() { BatchedMeshTests::test(); });
 	runTest([&]() { EXRDecoder::test(); }, /*max_leaked_bytes_allowed=*/2048); // OpenEXR leaks some minor stuff
 	runTest([&]() { TextRenderer::test(); });
-	//runTest([&]() { glare::AudioEngine::test(); }); // Disabled, noisy
+	runTest([&]() { glare::AudioEngine::test(); });
 	runTest([&]() { KTXDecoder::test(); });
 	runTest([&]() { FormatDecoderVox::test(); });
 	runTest([&]() { GIFDecoder::test(); });

@@ -44,6 +44,9 @@ enum StringAtomEnum
 	Atom_materials,
 	Atom_playAudio, // resets cur read index to start of audio, starts playing the audio (unpauses if paused)
 	Atom_isPlayingAudio,
+	Atom_stopAudio,
+	Atom_pauseAudio,
+	Atom_resumeAudio,
 	Atom_playSound, // Play a sound identified by a resource URL
 	Atom_startPlayingAnimation,
 	Atom_getAnimationIndex,

@@ -764,6 +764,15 @@ Search for an animation with the given name, and return its zero-based index if 
 <div class="code-attr"><span class="code-attr-code">playAudio()</span><span class="code-attr-descrip">
 Resets the current playback position to the start of the audio (as determined by audio_source_url), starts playing the audio.  Unpauses playback if paused.</span></div>
 
+<div class="code-attr"><span class="code-attr-code">stopAudio()</span><span class="code-attr-descrip">
+Stops playing the object's audio and resets the playback position to the start.</span></div>
+
+<div class="code-attr"><span class="code-attr-code">pauseAudio()</span><span class="code-attr-descrip">
+Pauses playback of the object's audio at the current position.</span></div>
+
+<div class="code-attr"><span class="code-attr-code">resumeAudio()</span><span class="code-attr-descrip">
+Resumes playback of the object's audio from the paused position.</span></div>
+
 <div class="code-attr"><span class="code-attr-code">isPlayingAudio()</span><span class="code-attr-descrip">
 Returns if the object is currently playing audio or not.</span></div>
 

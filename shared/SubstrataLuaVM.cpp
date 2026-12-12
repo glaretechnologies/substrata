@@ -81,6 +81,9 @@ static StringAtom string_atoms[] =
 	StringAtom({"audio_loop",				Atom_audio_loop,				}),
 	StringAtom({"playAudio",				Atom_playAudio,					}),
 	StringAtom({"isPlayingAudio",			Atom_isPlayingAudio,			}),
+	StringAtom({"stopAudio",				Atom_stopAudio,					}),
+	StringAtom({"pauseAudio",				Atom_pauseAudio,				}),
+	StringAtom({"resumeAudio",				Atom_resumeAudio,				}),
 	StringAtom({"playSound",				Atom_playSound,					}),
 	StringAtom({"startPlayingAnimation",	Atom_startPlayingAnimation,		}),
 	StringAtom({"getAnimationIndex",		Atom_getAnimationIndex,			}),
@@ -1346,6 +1349,7 @@ static int getMaterial(lua_State* state)
 }
 
 
+// Resets the current playback position to the start of the audio (as determined by audio_source_url), starts playing the audio. Unpauses playback if paused.
 static int playAudio(lua_State* state)
 {
 	// arg 1: ob : WorldObject
@@ -1369,6 +1373,7 @@ static int playAudio(lua_State* state)
 }
 
 
+// Returns if the object is currently playing audio or not.
 static int isPlayingAudio(lua_State* state)
 {
 	// arg 1: ob : WorldObject
@@ -1391,6 +1396,78 @@ static int isPlayingAudio(lua_State* state)
 
 	lua_pushboolean(state, is_playing ? 1 : 0);
 	return 1; // Count of returned values
+}
+
+
+// Stops playing audio and resets playback position to the start.
+static int stopAudio(lua_State* state)
+{
+	// arg 1: ob : WorldObject
+
+	LuaUtils::checkNumArgs(state, /*num_args_required*/1);
+
+#if GUI_CLIENT
+	
+	// Get object UID
+	const UID ob_uid((uint64)LuaUtils::getTableNumberField(state, /*table index=*/1, "uid"));
+
+	SubstrataLuaScript* sub_lua_script = getSubstrataLuaScript(state);
+
+	WorldObject* ob = getWorldObjectForUID(sub_lua_script, ob_uid);
+
+	if(ob->audio_source)
+		sub_lua_script->gui_client->audio_engine.stopPlayingAudio(*ob->audio_source);
+#endif
+
+	return 0; // Count of returned values
+}
+
+
+// Pauses audio playback at the current position.
+static int pauseAudio(lua_State* state)
+{
+	// arg 1: ob : WorldObject
+
+	LuaUtils::checkNumArgs(state, /*num_args_required*/1);
+
+#if GUI_CLIENT
+	
+	// Get object UID
+	const UID ob_uid((uint64)LuaUtils::getTableNumberField(state, /*table index=*/1, "uid"));
+
+	SubstrataLuaScript* sub_lua_script = getSubstrataLuaScript(state);
+
+	WorldObject* ob = getWorldObjectForUID(sub_lua_script, ob_uid);
+
+	if(ob->audio_source)
+		sub_lua_script->gui_client->audio_engine.pauseAudio(*ob->audio_source);
+#endif
+
+	return 0; // Count of returned values
+}
+
+
+// Resumes audio playback from the current paused position.
+static int resumeAudio(lua_State* state)
+{
+	// arg 1: ob : WorldObject
+
+	LuaUtils::checkNumArgs(state, /*num_args_required*/1);
+
+#if GUI_CLIENT
+	
+	// Get object UID
+	const UID ob_uid((uint64)LuaUtils::getTableNumberField(state, /*table index=*/1, "uid"));
+
+	SubstrataLuaScript* sub_lua_script = getSubstrataLuaScript(state);
+
+	WorldObject* ob = getWorldObjectForUID(sub_lua_script, ob_uid);
+
+	if(ob->audio_source)
+		sub_lua_script->gui_client->audio_engine.resumeAudio(*ob->audio_source);
+#endif
+
+	return 0; // Count of returned values
 }
 
 
@@ -1862,6 +1939,18 @@ static int worldObjectClassIndexMetaMethod(lua_State* state)
 	case Atom_isPlayingAudio:
 		assert(stringEqual(key_str, "isPlayingAudio"));
 		lua_pushcfunction(state, isPlayingAudio, "isPlayingAudio");
+		break;
+	case Atom_stopAudio:
+		assert(stringEqual(key_str, "stopAudio"));
+		lua_pushcfunction(state, stopAudio, "stopAudio");
+		break;
+	case Atom_pauseAudio:
+		assert(stringEqual(key_str, "pauseAudio"));
+		lua_pushcfunction(state, pauseAudio, "pauseAudio");
+		break;
+	case Atom_resumeAudio:
+		assert(stringEqual(key_str, "resumeAudio"));
+		lua_pushcfunction(state, resumeAudio, "resumeAudio");
 		break;
 	case Atom_playSound:
 		assert(stringEqual(key_str, "playSound"));

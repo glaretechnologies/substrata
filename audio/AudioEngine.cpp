@@ -17,7 +17,6 @@ Copyright Glare Technologies Limited 2024 -
 #include <utils/MemMappedFile.h>
 #include <utils/FileInStream.h>
 #include <utils/RuntimeCheck.h>
-#include <utils/MemMappedFile.h>
 #include <utils/Timer.h>
 #include <resonance_audio/api/resonance_audio_api.h>
 #include <tracy/Tracy.hpp>
@@ -337,7 +336,7 @@ static void zeroBuffer(js::Vector<float, 16>& v)
 
 
 // Gets buffered audio data from audio sources, copies it to resonance buffers.
-// Then gets mixed data from resonance, puts on queue to rtAudioCallback.
+// Then gets mixed data from resonance, puts on queue to miniAudioCallBack/rtAudioCallback.
 class ResonanceThread : public MessageableThread
 {
 public:
@@ -351,6 +350,7 @@ public:
 		{
 			while(die == 0)
 			{
+				// Get num samples in the buffer from Resonance to RtAudio/MiniAudio
 				size_t num_samples_buffered;
 				{
 					Lock lock(callback_data->buffer_mutex);
@@ -798,8 +798,93 @@ void AudioEngine::seekToStartAndUnpauseAudio(AudioSource& source)
 			it->first->seekToBeginningOfFile();
 	}
 	
-	if(active_audio_sources.count(ref) == 0)
-		active_audio_sources.insert(ref);
+	active_audio_sources.insert(ref);
+}
+
+
+void AudioEngine::stopPlayingAudio(AudioSource& source)
+{
+	if(!initialised)
+		return;
+
+	Lock lock(mutex);
+
+	// We will 'stop' the audio by seeking to the start and pausing
+	source.cur_read_i = 0;
+	source.paused = true;
+	source.EOF_marker_position = std::numeric_limits<int64>::max();
+	source.buffer.clear();
+
+	AudioSourceRef source_ref(&source);
+
+	// If there is a streamer exclusively for this source, rewind it to the beginning so a subsequent resumeAudio() starts from the beginning.
+	for(auto it = stream_to_source_map.begin(); it != stream_to_source_map.end(); ++it)
+	{
+		const std::set<AudioSourceRef>& source_set = it->second;
+		if((source_set.size() == 1) && (source_set.count(source_ref) != 0))
+			it->first->seekToBeginningOfFile();
+	}
+
+	// Remove the audio source from Resonance and remove from active_audio_sources.
+	if(source.resonance_handle != INVALID_RESONANCE_HANDLE)
+	{
+		resonance->DestroySource(source.resonance_handle);
+		source.resonance_handle = INVALID_RESONANCE_HANDLE;
+	}
+
+	active_audio_sources.erase(source_ref);
+}
+
+
+void AudioEngine::pauseAudio(AudioSource& source)
+{
+	if(!initialised)
+		return;
+
+	Lock lock(mutex);
+
+	source.paused = true;
+
+	AudioSourceRef source_ref(&source);
+
+	// Remove the audio source from Resonance and remove from active_audio_sources.
+	if(source.resonance_handle != INVALID_RESONANCE_HANDLE)
+	{
+		resonance->DestroySource(source.resonance_handle);
+		source.resonance_handle = INVALID_RESONANCE_HANDLE;
+	}
+
+	active_audio_sources.erase(source_ref);
+}
+
+
+void AudioEngine::resumeAudio(AudioSource& source)
+{
+	if(!initialised)
+		return;
+
+	Lock lock(mutex);
+
+	if(!source.paused)
+		return;
+
+	// Don't resume a non-looping streaming source that has already reached EOF (e.g. if paused after finishing).
+	if(!source.looping && (source.EOF_marker_position <= 0))
+		return;
+
+	// Don't resume a non-looping non-streaming source that has already reached the end of its buffer.
+	if(!source.looping && (source.type == AudioSource::SourceType_NonStreaming) && source.shared_buffer.nonNull() && (source.cur_read_i >= source.shared_buffer->buffer.size()))
+		return;
+
+	source.paused = false;
+
+	if(source.resonance_handle == INVALID_RESONANCE_HANDLE)
+	{
+		createResonanceObAndResamplerForSource(source);
+	}
+
+	AudioSourceRef ref(&source);
+	active_audio_sources.insert(ref);
 }
 
 
@@ -1112,7 +1197,7 @@ AudioSourceRef AudioEngine::addSourceFromStreamingSoundFile(AddSourceFromStreami
 
 	// We want to use a new MP3AudioStreamer if either
 	// a) The source is paused, since it may be unpaused by a script at any time independently of other sources, so shouldn't use the same stream as other sources
-	// b) No MP3AudioStreamer for the given sound file path exists yet.
+	// b) No unpaused MP3AudioStreamer for the given sound file path exists yet.
 
 	auto res = unpaused_streams.find(params.sound_file_path);
 	if((res == unpaused_streams.end()) || params.paused)
@@ -1122,7 +1207,12 @@ AudioSourceRef AudioEngine::addSourceFromStreamingSoundFile(AddSourceFromStreami
 		if(params.sound_data_source)
 			streamer = new MP3AudioStreamer(params.sound_data_source);
 		else
-			streamer = new MP3AudioStreamer(params.mem_mapped_sound_file);
+		{
+			if(params.mem_mapped_sound_file)
+				streamer = new MP3AudioStreamer(params.mem_mapped_sound_file);
+			else
+				streamer = new MP3AudioStreamer(new SharedMemMappedFile(params.sound_file_path));
+		}
 
 		if(!params.paused) // if not paused, we can use the same stream as other sources.
 		{
@@ -1156,10 +1246,26 @@ AudioSourceRef AudioEngine::addSourceFromStreamingSoundFile(AddSourceFromStreami
 }
 
 
+// We want to use a new MP3AudioStreamer for a new audio source, if either we want the new source to be paused, or there are no running streamers for the given path.
+// (See comment above also)
 bool AudioEngine::needNewStreamerForPath(const std::string& sound_file_path, bool new_source_paused)
 {
-	auto res = unpaused_streams.find(sound_file_path);
-	return (res == unpaused_streams.end()) || new_source_paused;
+	Lock lock(mutex);
+	return new_source_paused || (unpaused_streams.count(sound_file_path) == 0);
+}
+
+
+size_t AudioEngine::numAudioSources() const
+{
+	Lock lock(mutex);
+	return audio_sources.size();
+}
+
+
+size_t AudioEngine::numActiveAudioSources() const
+{
+	Lock lock(mutex);
+	return active_audio_sources.size();
 }
 
 
@@ -1170,9 +1276,6 @@ bool AudioEngine::needNewStreamerForPath(const std::string& sound_file_path, boo
 
 
 #include "MyThread.h"
-#include "ConPrint.h"
-#include "PlatformUtils.h"
-#include "Timer.h"
 #include "../utils/TestUtils.h"
 
 
@@ -1182,27 +1285,29 @@ void glare::AudioEngine::test()
 	{
 		AudioEngine engine;
 		engine.init();
+		engine.setMasterVolume(0.01f);
 
 		PlatformUtils::Sleep(1000); // We mute the first second or so of output from Resonance due to a Resonance bug.
 
-		Lock lock(engine.mutex);
 		//------------------------------- Test playOneShotSound(), loads sound completely as a non-streaming source. ------------------------------------
 		// Play a single non-looping WAV sound, check it gets removed properly at the end
 		{
 			conPrint("playOneShotSound 1_second_chirp.wav");
 			engine.playOneShotSound(TestUtils::getTestReposDir() + "/testfiles/WAVs/1_second_chirp.wav", Vec4f(1,0,0,1));
 
-			testAssert(engine.audio_sources.size() == 1);
-			testAssert(engine.active_audio_sources.size() == 1);
+			testAssert(engine.numAudioSources() == 1);
+			testAssert(engine.numActiveAudioSources() == 1);
 
 			for(int i=0; i<100; ++i)
 				PlatformUtils::Sleep(2000 / 100);
 
-			testAssert(engine.audio_sources.empty());
-			testAssert(engine.active_audio_sources.empty());
-
-			testAssert(engine.unpaused_streams.empty());
-			testAssert(engine.stream_to_source_map.empty());
+			{
+				Lock lock(engine.mutex);
+				testAssert(engine.audio_sources.empty());
+				testAssert(engine.active_audio_sources.empty());
+				testAssert(engine.unpaused_streams.empty());
+				testAssert(engine.stream_to_source_map.empty());
+			}
 		}
 		
 
@@ -1211,16 +1316,19 @@ void glare::AudioEngine::test()
 			conPrint("playOneShotSound 1_second_chirp.mp3");
 			engine.playOneShotSound(TestUtils::getTestReposDir() + "/testfiles/mp3s/1_second_chirp.mp3", Vec4f(1,0,0,1));
 
-			testAssert(engine.audio_sources.size() == 1);
-			testAssert(engine.active_audio_sources.size() == 1);
+			testAssert(engine.numAudioSources() == 1);
+			testAssert(engine.numActiveAudioSources() == 1);
 
 			for(int i=0; i<100; ++i)
 				PlatformUtils::Sleep(2000 / 100);
 
-			testAssert(engine.audio_sources.empty());
-			testAssert(engine.active_audio_sources.empty());
-			testAssert(engine.unpaused_streams.empty());
-			testAssert(engine.stream_to_source_map.empty());
+			{
+				Lock lock(engine.mutex);
+				testAssert(engine.audio_sources.empty());
+				testAssert(engine.active_audio_sources.empty());
+				testAssert(engine.unpaused_streams.empty());
+				testAssert(engine.stream_to_source_map.empty());
+			}
 		}
 
 		//------------------------------------ Test looping WAV -----------------------
@@ -1255,10 +1363,13 @@ void glare::AudioEngine::test()
 
 			engine.removeSource(source);
 
-			testAssert(engine.audio_sources.empty());
-			testAssert(engine.active_audio_sources.empty());
-			testAssert(engine.unpaused_streams.empty());
-			testAssert(engine.stream_to_source_map.empty());
+			{
+				Lock lock(engine.mutex);
+				testAssert(engine.audio_sources.empty());
+				testAssert(engine.active_audio_sources.empty());
+				testAssert(engine.unpaused_streams.empty());
+				testAssert(engine.stream_to_source_map.empty());
+			}
 		}
 
 		//------------------------------------ Test looping MP3 -----------------------
@@ -1293,10 +1404,13 @@ void glare::AudioEngine::test()
 
 			engine.removeSource(source);
 
-			testAssert(engine.audio_sources.empty());
-			testAssert(engine.active_audio_sources.empty());
-			testAssert(engine.unpaused_streams.empty());
-			testAssert(engine.stream_to_source_map.empty());
+			{
+				Lock lock(engine.mutex);
+				testAssert(engine.audio_sources.empty());
+				testAssert(engine.active_audio_sources.empty());
+				testAssert(engine.unpaused_streams.empty());
+				testAssert(engine.stream_to_source_map.empty());
+			}
 		}
 
 		//------------------------------------ Test addSourceFromStreamingSoundFile() -----------------------
@@ -1305,6 +1419,7 @@ void glare::AudioEngine::test()
 			
 			glare::AudioEngine::AddSourceFromStreamingSoundFileParams params;
 			params.sound_file_path = TestUtils::getTestReposDir() + "/testfiles/mp3s/1_second_chirp.mp3";
+			params.mem_mapped_sound_file = new SharedMemMappedFile(params.sound_file_path);
 			params.looping = false;
 
 			AudioSourceRef source = engine.addSourceFromStreamingSoundFile(params, Vec4f(1,0,0,1));
@@ -1313,15 +1428,18 @@ void glare::AudioEngine::test()
 
 			// Source should have finished playing by now.
 			testAssert(!source->isPlaying());
-			testAssert(engine.active_audio_sources.empty()); // Should have been removed from active_audio_sources
+			testAssert(engine.numActiveAudioSources() == 0); // Should have been removed from active_audio_sources
 			engine.removeSource(source);
 
-			testAssert(engine.audio_sources.empty());
-			testAssert(engine.active_audio_sources.empty());
-			testAssert(engine.unpaused_streams.empty());
-			testAssert(engine.stream_to_source_map.empty());
+			{
+				Lock lock(engine.mutex);
+				testAssert(engine.audio_sources.empty());
+				testAssert(engine.active_audio_sources.empty());
+				testAssert(engine.unpaused_streams.empty());
+				testAssert(engine.stream_to_source_map.empty());
+			}
 		}
-		return;
+
 		// Test with looping
 		{
 			conPrint("Test addSourceFromStreamingSoundFile() with looping");
@@ -1337,10 +1455,13 @@ void glare::AudioEngine::test()
 			testAssert(source->isPlaying());
 			engine.removeSource(source);
 
-			testAssert(engine.audio_sources.empty());
-			testAssert(engine.active_audio_sources.empty());
-			testAssert(engine.unpaused_streams.empty());
-			testAssert(engine.stream_to_source_map.empty());
+			{
+				Lock lock(engine.mutex);
+				testAssert(engine.audio_sources.empty());
+				testAssert(engine.active_audio_sources.empty());
+				testAssert(engine.unpaused_streams.empty());
+				testAssert(engine.stream_to_source_map.empty());
+			}
 		}
 
 		//------------------------------------ Test seekToStartAndUnpauseAudio() -----------------------
@@ -1361,14 +1482,17 @@ void glare::AudioEngine::test()
 
 			// Source should have finished playing by now.
 			testAssert(!source->isPlaying());
-			testAssert(engine.active_audio_sources.empty()); // Should have been removed from active_audio_sources
+			testAssert(engine.numActiveAudioSources() == 0); // Should have been removed from active_audio_sources
 
 			engine.removeSource(source);
 
-			testAssert(engine.audio_sources.empty());
-			testAssert(engine.active_audio_sources.empty());
-			testAssert(engine.unpaused_streams.empty());
-			testAssert(engine.stream_to_source_map.empty());
+			{
+				Lock lock(engine.mutex);
+				testAssert(engine.audio_sources.empty());
+				testAssert(engine.active_audio_sources.empty());
+				testAssert(engine.unpaused_streams.empty());
+				testAssert(engine.stream_to_source_map.empty());
+			}
 		}
 
 		// Test inserting a paused, non-looping file
@@ -1389,10 +1513,59 @@ void glare::AudioEngine::test()
 			testAssert(source->isPlaying());
 			engine.removeSource(source);
 
-			testAssert(engine.audio_sources.empty());
-			testAssert(engine.active_audio_sources.empty());
-			testAssert(engine.unpaused_streams.empty());
-			testAssert(engine.stream_to_source_map.empty());
+			{
+				Lock lock(engine.mutex);
+				testAssert(engine.audio_sources.empty());
+				testAssert(engine.active_audio_sources.empty());
+				testAssert(engine.unpaused_streams.empty());
+				testAssert(engine.stream_to_source_map.empty());
+			}
+		}
+
+		//------------------- Test pauseAudio(), resumeAudio(), and stopPlayingAudio() --------------------------
+		{
+			conPrint("Test pauseAudio(), resumeAudio(), and stopPlayingAudio()");
+
+			glare::AudioEngine::AddSourceFromStreamingSoundFileParams params;
+			params.sound_file_path = TestUtils::getTestReposDir() + "/testfiles/mp3s/1_second_chirp.mp3";
+			params.mem_mapped_sound_file = new SharedMemMappedFile(params.sound_file_path);
+			params.paused = true;
+			params.looping = true;
+
+			AudioSourceRef source = engine.addSourceFromStreamingSoundFile(params, Vec4f(1,0,0,1));
+			testAssert(!source->isPlaying());
+
+			engine.seekToStartAndUnpauseAudio(*source);
+			testAssert(source->isPlaying());
+			PlatformUtils::Sleep(200);
+
+			engine.pauseAudio(*source);
+			testAssert(!source->isPlaying());
+			testAssert(engine.numActiveAudioSources() == 0);
+
+			engine.resumeAudio(*source);
+			testAssert(source->isPlaying());
+			testAssert(engine.numActiveAudioSources() == 1);
+			PlatformUtils::Sleep(200);
+
+			engine.stopPlayingAudio(*source);
+			testAssert(!source->isPlaying());
+			testAssert(engine.numActiveAudioSources() == 0);
+
+			// Play again after stopping
+			engine.seekToStartAndUnpauseAudio(*source);
+			testAssert(source->isPlaying());
+			PlatformUtils::Sleep(200);
+
+			engine.removeSource(source);
+
+			{
+				Lock lock(engine.mutex);
+				testAssert(engine.audio_sources.empty());
+				testAssert(engine.active_audio_sources.empty());
+				testAssert(engine.unpaused_streams.empty());
+				testAssert(engine.stream_to_source_map.empty());
+			}
 		}
 
 		//return;
@@ -1430,21 +1603,27 @@ void glare::AudioEngine::test()
 			source2 = engine.addSourceFromStreamingSoundFile(params, Vec4f(1, 0, 0, 1));
 		}
 
-		testAssert(engine.unpaused_streams.size() == 1);
-		testAssert(engine.stream_to_source_map.size() == 1);
-		testAssert(engine.stream_to_source_map.begin()->second.count(source1) == 1);
-		testAssert(engine.stream_to_source_map.begin()->second.count(source2) == 1);
-
-		for(int i=0; i<3000; ++i)
 		{
-			PlatformUtils::Sleep(1);
+			Lock lock(engine.mutex);
+			testAssert(engine.unpaused_streams.size() == 1);
+			testAssert(engine.stream_to_source_map.size() == 1);
+			testAssert(engine.stream_to_source_map.begin()->second.count(source1) == 1);
+			testAssert(engine.stream_to_source_map.begin()->second.count(source2) == 1);
+		}
+
+		for(int i=0; i<300; ++i)
+		{
+			PlatformUtils::Sleep(10);
 		}
 
 		engine.removeSource(source1);
 		engine.removeSource(source2);
 
-		testAssert(engine.unpaused_streams.empty());
-		testAssert(engine.stream_to_source_map.empty());
+		{
+			Lock lock(engine.mutex);
+			testAssert(engine.unpaused_streams.empty());
+			testAssert(engine.stream_to_source_map.empty());
+		}
 	}
 	catch(glare::Exception& e)
 	{

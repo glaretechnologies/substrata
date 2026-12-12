@@ -161,7 +161,7 @@ typedef Reference<AudioSource> AudioSourceRef;
 struct AudioCallbackData
 {
 	Mutex buffer_mutex; // protects buffer
-	CircularBuffer<float> buffer			GUARDED_BY(buffer_mutex);
+	CircularBuffer<float> buffer			GUARDED_BY(buffer_mutex); // Buffer of processed audio from Resonance, that feeds to rtAudioCallback / miniaudioCallBack.
 
 	//ThreadSafeQueue<Reference<AudioBuffer>> audio_buffer_queue;
 	vraudio::ResonanceAudioApi* resonance;
@@ -192,7 +192,8 @@ public:
 
 	//AudioSourceRef addSourceFromSoundFile(const std::string& sound_file_path);
 
-	// sound_data_source may be null.  If non-null, read from it, otherwise read from disk from sound_file_path
+	// sound_data_source may be null.  If non-null, read from it, otherwise read from mem_mapped_sound_file.  
+	// If mem_mapped_sound_file is null, read from disk from sound_file_path
 	struct AddSourceFromStreamingSoundFileParams
 	{
 		AddSourceFromStreamingSoundFileParams() : source_volume(1.f), global_time(0.0), looping(true), paused(false) {}
@@ -226,7 +227,10 @@ public:
 	uint32 getSampleRate() const { return sample_rate; }
 
 	void seekToStartAndUnpauseAudio(AudioSource& source);
-	
+	void stopPlayingAudio(AudioSource& source); // Stops the audio playing, but leaves the source in the engine.  Seeks to start and pauses the playback.
+	void pauseAudio(AudioSource& source); // Pauses the audio playing at its current position, leaving the source in the engine.
+	void resumeAudio(AudioSource& source); // Resumes playing a paused audio source from its current position.
+
 	void setMasterVolume(float volume);
 
 	void insertSoundFile(const std::string& sound_file_path, SoundFileRef sound);
@@ -234,6 +238,10 @@ public:
 	bool isSoundFileInserted(const std::string& sound_file_path) const;
 	size_t getNumSoundFiles() const { return sound_files.size(); }
 	size_t getSoundFilesMemUsageB() const;
+
+	// Debugging/tests:
+	size_t numAudioSources() const;
+	size_t numActiveAudioSources() const;
 
 	static void test();
 private:
@@ -249,7 +257,7 @@ private:
 	bool initialised;
 
 public:
-	Mutex mutex; // Guards access to audio_sources, and resonance
+	mutable Mutex mutex; // Guards access to audio_sources, and resonance
 	std::set<AudioSourceRef> active_audio_sources	GUARDED_BY(mutex); // active audio sources
 	std::set<AudioSourceRef> audio_sources			GUARDED_BY(mutex);
 
