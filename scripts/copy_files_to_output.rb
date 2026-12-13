@@ -80,7 +80,7 @@ substrata_repos_dir = ".."
 glare_core_repos_dir = getAndCheckEnvVar('GLARE_CORE_TRUNK_DIR')
 
 if OS.windows?
-	copy_files(2022, substrata_repos_dir, glare_core_repos_dir)
+	copy_files($vs_version, substrata_repos_dir, glare_core_repos_dir)
 elsif OS.mac?
 	begin
         build_dir = getCmakeBuildDir(0, "Debug")

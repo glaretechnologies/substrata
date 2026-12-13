@@ -94,7 +94,7 @@ arg_parser.options.each do |opt|
 		end
 	elsif opt[0] == "--vsversion" || opt[0] == "-v"
 		$vs_version = opt[1].to_i
-		if not [2012, 2013, 2015, 2017, 2019, 2022].include?($vs_version)
+		if not [2012, 2013, 2015, 2017, 2019, 2022, 2026].include?($vs_version)
 			puts "Unsupported VS version: #{opt[1]}. Skipping."
 			exit 0
 		end
@@ -208,7 +208,7 @@ end
 def buildWindows(config, vs_version)
 	puts "Preparing vs#{vs_version} build."
 	
-	vs_versions = { 2012 => "11.0", 2013 => "12.0", 2015 => "14.0", 2017 => "15.0", 2019 => "16.0", 2022 => "17.0" }
+	vs_versions = { 2012 => "11.0", 2013 => "12.0", 2015 => "14.0", 2017 => "15.0", 2019 => "16.0", 2022 => "17.0", 2026 => "18.0" }
 	if vs_versions[vs_version].nil?
 		puts "Error, invalid vs_version: #{vs_version}"
 		exit(1)
@@ -273,7 +273,11 @@ def buildWindows(config, vs_version)
         
         puts "new $qt_source_name: #{$qt_source_name}"
     end
-	
+
+	if $qt_version_major.to_i == 5
+		patchMSVCArrayIterators($qt_source_name)
+	end
+
 	config_string = ""
 	if config == :release
 		config_string = "-release"
@@ -294,7 +298,9 @@ def buildWindows(config, vs_version)
 	# You can set the VS_INSTALL_DRIVE env var to something like "D" if you have VS installed not on your C-drive.
 	vs_install_drive = !ENV["VS_INSTALL_DRIVE"].nil? ? ENV["VS_INSTALL_DRIVE"] : "C"
 	
-	if vs_version >= 2022
+	if vs_version >= 2026
+		vs_dir = "#{vs_install_drive}:\\Program Files\\Microsoft Visual Studio\\18\\Community\\VC\\Auxiliary\\Build"
+	elsif vs_version >= 2022
 		vs_dir = "#{vs_install_drive}:\\Program Files\\Microsoft Visual Studio\\#{vs_version}\\Community\\VC\\Auxiliary\\Build"
 	elsif vs_version >= 2017
 		vs_dir = "#{vs_install_drive}:\\Program Files (x86)\\Microsoft Visual Studio\\#{vs_version}\\Community\\VC\\Auxiliary\\Build"
@@ -393,6 +399,35 @@ def patchSource(qt_source_dir)
 	#TEMP NOT in qt 5.15.3 patchFile(qt_source_dir + "/qtbase/src/corelib/tools/qbytearraymatcher.h")
 	
 	puts "Done patching source."
+end
+
+
+# MSVC 14.50 (VS2026, _MSC_VER 1950) removed stdext::checked_array_iterator and stdext::unchecked_array_iterator.
+# Qt 5.15 uses them via QT_MAKE_CHECKED_ARRAY_ITERATOR / QT_MAKE_UNCHECKED_ARRAY_ITERATOR, so guard the MSVC definitions
+# so that the plain-pointer fallbacks later in qcompilerdetection.h are used instead.
+def patchMSVCArrayIterators(qt_source_dir)
+	path = qt_source_dir + "/qtbase/src/corelib/global/qcompilerdetection.h"
+	puts "Patching '#{path}' for MSVC 14.50+ stdext array iterators..."
+
+	contents = File.open(path).read()
+
+	if contents.include?("#  if _MSC_VER < 1950 // stdext array iterators removed in MSVC 14.50")
+		puts "Already patched."
+		return
+	end
+
+	unchecked_line = "#  define QT_MAKE_UNCHECKED_ARRAY_ITERATOR(x) stdext::make_unchecked_array_iterator(x) // Since _MSC_VER >= 1800"
+	checked_line   = "#  define QT_MAKE_CHECKED_ARRAY_ITERATOR(x, N) stdext::make_checked_array_iterator(x, size_t(N)) // Since _MSC_VER >= 1500"
+
+	if !contents.include?(unchecked_line) || !contents.include?(checked_line)
+		puts "Patching failed, failed to find code to be replaced."
+		exit(1)
+	end
+
+	new_content = contents.sub(unchecked_line, "#  if _MSC_VER < 1950 // stdext array iterators removed in MSVC 14.50\n" + unchecked_line)
+	new_content = new_content.sub(checked_line, checked_line + "\n#  endif")
+
+	File.open(path, 'w') { |file| file.write(new_content) }
 end
 
 
