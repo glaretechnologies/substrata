@@ -10,6 +10,7 @@ Copyright Glare Technologies Limited 2022 -
 #include <graphics/ImageMap.h>
 #include <graphics/TextureProcessing.h>
 #include <graphics/TextRenderer.h>
+#include <graphics/BatchedMesh.h>
 #include <opengl/OpenGLEngine.h>
 #include <opengl/OpenGLUploadThread.h>
 #include <utils/ConPrint.h>

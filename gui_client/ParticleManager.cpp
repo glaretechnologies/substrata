@@ -8,6 +8,7 @@ Copyright Glare Technologies Limited 2023 -
 
 #include "PhysicsWorld.h"
 #include "TerrainDecalManager.h"
+#include <graphics/BatchedMesh.h>
 #include <tracy/Tracy.hpp>
 
 

@@ -17,6 +17,7 @@ Copyright Glare Technologies Limited 2019 -
 #include <graphics/ImageMapUInt1.h>
 #include <graphics/imformatdecoder.h> // For ImFormatExcep
 #include <graphics/TextureProcessing.h>
+#include <graphics/BatchedMesh.h>
 #include <opengl/OpenGLEngine.h>
 #include <opengl/TextureAllocator.h>
 #include <opengl/OpenGLUploadThread.h>

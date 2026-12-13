@@ -7,6 +7,7 @@ Copyright Glare Technologies Limited 2021 -
 
 
 #include "OpenGLEngine.h"
+#include <graphics/BatchedMesh.h>
 #include <HashMap.h>
 
 

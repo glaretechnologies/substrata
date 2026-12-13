@@ -15,6 +15,7 @@ Copyright Glare Technologies Limited 2023 -
 #include <utils/RefCounted.h>
 #include <utils/Reference.h>
 #include <utils/Array2D.h>
+#include <utils/TaskManager.h>
 #include <utils/StackAllocator.h>
 #include <maths/Matrix4f.h>
 #include <maths/vec3.h>

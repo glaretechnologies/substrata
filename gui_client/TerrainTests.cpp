@@ -7,6 +7,7 @@ Copyright Glare Technologies Limited 2023 -
 
 
 #include "TerrainSystem.h"
+#include <graphics/BatchedMesh.h>
 #include <utils/TaskManager.h>
 #include <utils/ContainerUtils.h>
 #include <utils/TestUtils.h>

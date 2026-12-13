@@ -12,6 +12,7 @@ Copyright Glare Technologies Limited 2026 -
 #include <graphics/PNGDecoder.h>
 #include <graphics/ImageMapUInt1.h>
 #include <graphics/SRGBUtils.h>
+#include <graphics/BatchedMesh.h>
 #include <opengl/MeshPrimitiveBuilding.h>
 #include <maths/mathstypes.h>
 #include <utils/StringUtils.h>

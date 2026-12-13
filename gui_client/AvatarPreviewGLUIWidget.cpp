@@ -11,6 +11,7 @@ Copyright Glare Technologies Limited 2026 -
 #include <opengl/RenderBuffer.h>
 #include <opengl/IncludeOpenGL.h>
 #include <graphics/SRGBUtils.h>
+#include <graphics/BatchedMesh.h>
 #include <maths/Matrix4f.h>
 #include <maths/GeometrySampling.h>
 

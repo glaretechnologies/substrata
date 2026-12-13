@@ -10,6 +10,7 @@ Copyright Glare Technologies Limited 2026 -
 #include "PhysicsObject.h"
 #include "../shared/Protocol.h"
 #include <opengl/OpenGLEngine.h>
+#include <graphics/BatchedMesh.h>
 #include <maths/mathstypes.h>
 
 

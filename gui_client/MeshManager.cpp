@@ -8,6 +8,7 @@ Copyright Glare Technologies Limited 2022 -
 
 #include <opengl/OpenGLEngine.h>
 #include <opengl/OpenGLMeshRenderData.h>
+#include <graphics/BatchedMesh.h>
 #include <utils/PlatformUtils.h>
 
 

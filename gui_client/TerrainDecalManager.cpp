@@ -6,6 +6,7 @@ Copyright Glare Technologies Limited 2023 -
 #include "TerrainDecalManager.h"
 
 
+#include <graphics/BatchedMesh.h>
 #include <tracy/Tracy.hpp>
 
 

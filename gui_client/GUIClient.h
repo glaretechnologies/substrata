@@ -44,6 +44,7 @@ Copyright Glare Technologies Limited 2024 -
 #include "../shared/ScriptTimerQueue.h"
 #include "../settings/SettingsStore.h"
 #include <ui/UIEvents.h>
+#include <graphics/BatchedMesh.h>
 #include <utils/ArgumentParser.h>
 #include <utils/Timer.h>
 #include <utils/StackAllocator.h>

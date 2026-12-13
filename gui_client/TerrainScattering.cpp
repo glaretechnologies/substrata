@@ -26,6 +26,7 @@ Copyright Glare Technologies Limited 2023 -
 #include "graphics/EXRDecoder.h"
 #include "graphics/jpegdecoder.h"
 #include "graphics/SRGBUtils.h"
+#include "graphics/BatchedMesh.h"
 #include "opengl/GLMeshBuilding.h"
 #include "opengl/MeshPrimitiveBuilding.h"
 #include "meshoptimizer/src/meshoptimizer.h"
