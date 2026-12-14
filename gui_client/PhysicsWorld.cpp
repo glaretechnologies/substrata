@@ -372,28 +372,30 @@ public:
 
 	virtual JobHandle CreateJob(const char *inJobName, JPH::ColorArg inColor, const JPH::JobSystem::JobFunction &inJobFunction, uint32 inNumDependencies = 0) override
 	{
-		// Loop until we can get a job from the free list
-		uint32 index;
-		for (;;)
-		{
-			index = mJobs.ConstructObject(inJobName, inColor, this, inJobFunction, inNumDependencies);
-			if (index != AvailableJobs::cInvalidObjectIndex)
-				break;
-			//JPH_ASSERT(false, "No jobs available!");
-			assert(false);
-			std::this_thread::sleep_for(std::chrono::microseconds(100));
-		}
-		Job *job = &mJobs.Get(index);
-	
+		Job* job = allocateJob(inJobName, inColor, inJobFunction, inNumDependencies);
+
 		// Construct handle to keep a reference, the job is queued below and may immediately complete
 		JobHandle handle(job);
-	
+
 		// If there are no dependencies, queue the job now
 		if (inNumDependencies == 0)
 			QueueJob(job);
 
 		// Return the handle
 		return handle;
+	}
+
+	virtual void CreateJobs(const char* job_name, JPH::ColorArg colour, const JPH::JobSystem::JobFunction& job_function, JobHandle* jobs_out, uint32 num_jobs, uint32 num_dependencies = 0) override
+	{
+		for(uint32 i=0; i<num_jobs; ++i)
+			jobs_out[i] = JobHandle(allocateJob(job_name, colour, job_function, num_dependencies)); // Handles keep a reference, the jobs are queued below and may immediately complete
+
+		// If there are no dependencies, queue the jobs now
+		if(num_dependencies == 0)
+		{
+			static_assert(sizeof(JobHandle) == sizeof(Job*)); // A JobHandle is just a reference-counted Job pointer, so the handle array can be passed as a Job* array.
+			QueueJobs(reinterpret_cast<Job**>(jobs_out), num_jobs);
+		}
 	}
 
 
@@ -451,6 +453,22 @@ protected:
 	}
 
 private:
+	Job* allocateJob(const char* job_name, JPH::ColorArg colour, const JPH::JobSystem::JobFunction& job_function, uint32 num_dependencies)
+	{
+		// Loop until we can get a job from the free list
+		uint32 index;
+		for(;;)
+		{
+			index = mJobs.ConstructObject(job_name, colour, this, job_function, num_dependencies);
+			if(index != AvailableJobs::cInvalidObjectIndex)
+				break;
+			//JPH_ASSERT(false, "No jobs available!");
+			assert(false);
+			std::this_thread::sleep_for(std::chrono::microseconds(100));
+		}
+		return &mJobs.Get(index);
+	}
+
 	JoltJobTask* allocJoltJobTask()
 	{
 		glare::FastPoolAllocator::AllocResult res = task_allocator.alloc();
