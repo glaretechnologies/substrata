@@ -424,7 +424,6 @@ protected:
 	{
 		if(num_jobs <= 64)
 		{
-			// TODO: use a memory pool for JoltJobTasks 
 			glare::TaskRef task_array[64];
 			for(uint i=0; i<num_jobs; ++i)
 			{
