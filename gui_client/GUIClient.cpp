@@ -368,7 +368,7 @@ void GUIClient::preConnectInitialise(const std::string& cache_dir_, const Refere
 	// Clamp maximum load distance to 2000 (it may be larger if user set it to a large value while the spinner max was 10000).
 	// Large load distances have issues with many newCellInProximity calls being made from ProximityLoader, resulting in many QueryObjects messages
 	// being sent to the server.
-	const float dist = myClamp((float)settings->getDoubleValue(/*MainOptionsDialog::objectLoadDistanceKey()*/"ob_load_distance", /*default val=*/defaultObjectLoadDistance()),
+	const float dist = myClamp((float)settings->getDoubleValue(/*MainOptionsDialog::objectLoadDistanceKey()*/"ob_load_distance", /*default val=*/defaultObjectLoadDistance(low_memory_mode)),
 		/*min=*/minObjectLoadDistance(), /*max=*/maxObjectLoadDistance());
 	proximity_loader.initialise(dist);
 	this->load_distance = dist;
@@ -4498,6 +4498,9 @@ void GUIClient::unloadObject(WorldObjectRef ob)
 {
 	//conPrint("unloadObject");
 	removeAndDeleteGLAndPhysicsObjectsForOb(*ob);
+
+	// TODO: Winter scripts for unloaded objects are still evaluated every frame, as the object stays in obs_with_scripts.
+	// Could erase it from obs_with_scripts here, and re-insert it in loadScriptForObject() if ob->script_evaluator is non-null (keeps the compiled script, so no recompile on reload).
 
 	if(ob->audio_source.nonNull())
 	{

@@ -3818,7 +3818,7 @@ void MainWindow::on_actionOptions_triggered()
 	const int code = d.exec();
 	if(code == QDialog::Accepted)
 	{
-		const float dist = (float)settings->value(MainOptionsDialog::objectLoadDistanceKey(), /*default val=*/(double)GUIClient::defaultObjectLoadDistance()).toDouble();
+		const float dist = (float)settings->value(MainOptionsDialog::objectLoadDistanceKey(), /*default val=*/(double)GUIClient::defaultObjectLoadDistance(/*low_memory_mode=*/false)).toDouble();
 		gui_client.setObjectLoadDistance(dist);
 
 		gui_client.setOnlyLoadMostImportantObs(settings->value(MainOptionsDialog::onlyLoadMostImportantObsKey(), /*default val=*/gui_client.onlyLoadMostImportantObjectsDefaultValue()).toBool());

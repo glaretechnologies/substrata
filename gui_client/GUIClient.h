@@ -192,7 +192,7 @@ public:
 	// NOTE: Should match spinbox values in MainOptionsDialog.ui.
 	static float minObjectLoadDistance() { return 100.f; }
 	static float maxObjectLoadDistance() { return 2000.f; }
-	static float defaultObjectLoadDistance() { return 2000.f; }
+	static float defaultObjectLoadDistance(bool low_mem_mode) { return low_mem_mode ? 200.f : 2000.f; }
 	bool onlyLoadMostImportantObjectsDefaultValue();
 
 
