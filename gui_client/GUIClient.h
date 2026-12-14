@@ -1089,6 +1089,8 @@ public:
 
 	bool low_memory_mode; // True on memory-constrained devices (e.g. mobile/iPad web clients), or when forced via ?low_memory=1 / --low_memory. Reduces GPU/CPU memory usage (disables offscreen renderbuffers, lightmaps, etc.).
 	int min_object_lod_level; // Minimum object LOD level to request (-1 normally, 0 in low_memory_mode to avoid downloading 4K LOD -1 textures and meshes).
+	float lod_chunk_dist_threshold2; // Squared distance threshold.  Objects in LOD chunks closer than this (xy distance from the camera to the closest point in the chunk) are shown individually, further chunks are shown as the combined LOD chunk mesh.
+	float lod_chunk_dist_threshold2_chunk_coords; // In coords where chunks are 1 unit wide.
 	bool use_lightmaps;
 	Timer retry_connection_timer;
 
