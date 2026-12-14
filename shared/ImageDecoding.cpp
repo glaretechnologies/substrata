@@ -18,7 +18,6 @@ Copyright Glare Technologies Limited 2022 -
 #include <utils/StringUtils.h>
 #include <utils/MemMappedFile.h>
 #include <maths/mathstypes.h>
-#include <stdlib.h> // for NULL
 #include <fstream>
 #include <limits>
 
