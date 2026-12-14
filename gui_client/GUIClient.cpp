@@ -4734,15 +4734,36 @@ static inline float xyDist2(const Vec4f& a, const Vec4f& b)
 	return _mm_cvtss_f32(_mm_dp_ps(a_to_b.v, a_to_b.v, 0x3F));
 }
 
+
+static const float CHUNK_DIST_THRESHOLD = 86.f;
+
+
 static inline bool shouldDisplayLODChunk(const Vec3i& chunk_coords, const Vec4f& campos)
 {
-	const Vec4f chunk_centre = Vec4f((chunk_coords.x + 0.5f) * chunk_w, (chunk_coords.y + 0.5f) * chunk_w, 0, 1);
-	
-	const float CHUNK_DIST_THRESHOLD = 150.f;
-	
-	const float dist_to_chunk2 = xyDist2(campos, chunk_centre);
+	const Vec4f chunk_min = Vec4f(chunk_coords.x, chunk_coords.y, 0, 0) * chunk_w;
+
+	const Vec4f closest_p_in_chunk = clamp(campos, chunk_min, chunk_min + Vec4f(chunk_w));
+
+	const float dist_to_chunk2 = xyDist2(campos, closest_p_in_chunk);
 
 	return dist_to_chunk2 > Maths::square(CHUNK_DIST_THRESHOLD);
+}
+
+
+static inline bool shouldDisplayLODChunk(const Vec4f& ob_centroid, const Vec4f& campos)
+{
+	// Convert to point in chunk coords (where each chunk is 1 unit wide)
+	const Vec4f pos_cc = ob_centroid * recip_chunk_w; // w coord is garbage
+	const Vec4f campos_cc = campos * recip_chunk_w;
+
+	const Vec4f chunk_min_cc = floor(pos_cc);
+	const Vec4f chunk_max_cc = chunk_min_cc + Vec4f(1.f);
+
+	const Vec4f closest_p_in_chunk_cc = clamp(campos_cc, chunk_min_cc, chunk_max_cc);
+	const float dist_to_chunk2_cc = xyDist2(campos_cc, closest_p_in_chunk_cc);
+
+	const float CHUNK_DIST_THRESHOLD_CC = CHUNK_DIST_THRESHOLD * recip_chunk_w;
+	return dist_to_chunk2_cc > Maths::square(CHUNK_DIST_THRESHOLD_CC);
 }
 
 
@@ -4798,8 +4819,7 @@ void GUIClient::checkForLODChanges(Timer& timer_event_timer)
 			bool in_proximity = (proj_len > proj_len_viewable_threshold) || (cam_to_ob_d2 <= load_everything_distance2);
 
 			// If this object is in a chunk region, and we are displaying the chunk, then don't show the object.
-			const Vec3i chunk_coords(Maths::floorToInt(centroid[0] / chunk_w), Maths::floorToInt(centroid[1] / chunk_w), 0);
-			if(use_server_using_lod_chunks && shouldDisplayLODChunk(chunk_coords, cam_pos) && !ob->exclude_from_lod_chunk_mesh)
+			if(use_server_using_lod_chunks && shouldDisplayLODChunk(centroid, cam_pos) && !ob->exclude_from_lod_chunk_mesh)
 				in_proximity = false;
 
 			assert(ob->exclude_from_lod_chunk_mesh == BitUtils::isBitSet(ob->flags, WorldObject::EXCLUDE_FROM_LOD_CHUNK_MESH));
@@ -7818,8 +7838,7 @@ void GUIClient::timerEvent(const MouseCursorState& mouse_cursor_state)
 						ob->current_lod_level = getObjectLODLevel(*ob, cam_controller.getPosition());
 
 						ob->in_proximity = ob->getCentroidWS().getDist2(campos) < this->load_distance2;
-						const Vec3i chunk_coords(Maths::floorToInt(ob->getCentroidWS()[0] / chunk_w), Maths::floorToInt(ob->getCentroidWS()[1] / chunk_w), 0);
-						if(this->server_using_lod_chunks && shouldDisplayLODChunk(chunk_coords, first_or_third_person_campos) && !ob->exclude_from_lod_chunk_mesh)
+						if(this->server_using_lod_chunks && shouldDisplayLODChunk(ob->getCentroidWS(), first_or_third_person_campos) && !ob->exclude_from_lod_chunk_mesh)
 							ob->in_proximity = false;
 						assert(ob->exclude_from_lod_chunk_mesh == BitUtils::isBitSet(ob->flags, WorldObject::EXCLUDE_FROM_LOD_CHUNK_MESH));
 
