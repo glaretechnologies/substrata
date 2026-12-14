@@ -18,7 +18,7 @@ Copyright Glare Technologies Limited 2022 -
 #include <utils/IndigoXMLDoc.h>
 #include <utils/Parser.h>
 #include <utils/XMLParseUtils.h>
-#include <utils/Task.h>
+#include <utils/TaskManager.h>
 #include <tracy/Tracy.hpp>
 
 
