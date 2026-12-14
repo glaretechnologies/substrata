@@ -11478,6 +11478,7 @@ std::string GUIClient::getDiagnosticsString(bool do_graphics_diagnostics, bool d
 	msg += "async_model_loaded_messages_to_process: " + toString(async_model_loaded_messages_to_process.size()) + "\n";
 	msg += "async_texture_loaded_messages_to_process: " + toString(async_texture_loaded_messages_to_process.size()) + "\n";
 	msg += "stack allocator high water mark: " + getNiceByteSize(stack_allocator.highWaterMark()) + " / " + getNiceByteSize(stack_allocator.size()) + "\n";
+	msg += "using Segment Heap: " + boolToString(MemAlloc::isSegmentHeap()) + "\n";
 
 
 #ifdef NDEBUG

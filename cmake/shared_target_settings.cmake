@@ -19,6 +19,9 @@ elseif(WIN32)
 	
 	set_target_properties(${CURRENT_TARGET} PROPERTIES LINK_FLAGS "")
 
+	# Use the Windows segment heap (Windows 10 2004+, older versions ignore this).  Merged into the embedded manifest by the linker.
+	target_sources(${CURRENT_TARGET} PRIVATE ${CMAKE_CURRENT_LIST_DIR}/segment_heap.manifest)
+
 	# /DEBUG /OPT:REF /OPT:ICF are for writing pdb files that can be used with minidumps.
 	# /LTCG temporarily removed due to problem with inlining: https://developercommunity.visualstudio.com/t/Visual-Studio-not-inlining-small-functio/10412214?q=link+time+code+generation+inline
 	set_target_properties(${CURRENT_TARGET} PROPERTIES LINK_FLAGS_RELEASE "/DEBUG /OPT:REF /OPT:ICF")

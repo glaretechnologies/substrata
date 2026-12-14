@@ -43,6 +43,8 @@ include(../cmake/ssl.cmake)
 if(WIN32)
 	set_target_properties(${CURRENT_TARGET} PROPERTIES LINK_FLAGS "")
 
+	target_sources(${CURRENT_TARGET} PRIVATE ../cmake/segment_heap.manifest) # Use the Windows segment heap.
+
 	# /DEBUG /OPT:REF /OPT:ICF are for writing pdb files that can be used with minidumps.
 	#set_target_properties(${CURRENT_TARGET} PROPERTIES LINK_FLAGS_RELEASE "/DEBUG /OPT:REF /OPT:ICF /LTCG")
 
