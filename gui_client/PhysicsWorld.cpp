@@ -1032,7 +1032,7 @@ PhysicsShape PhysicsWorld::createJoltShapeForBatchedMesh(const BatchedMesh& mesh
 		{
 			Vec4f vert_pos(1.f);
 			if(pos_is_float)
-				std::memcpy(&vert_pos, src_vertex_data + pos_offset + i * vert_size_B, sizeof(::Vec3f));
+				std::memcpy(&vert_pos.x, src_vertex_data + pos_offset + i * vert_size_B, sizeof(::Vec3f));
 			else
 			{
 				uint16 vals[3];
@@ -1071,7 +1071,7 @@ PhysicsShape PhysicsWorld::createJoltShapeForBatchedMesh(const BatchedMesh& mesh
 		{
 			Vec4f vert_pos(1.f);
 			if(pos_is_float)
-				std::memcpy(&vert_pos, src_vertex_data + pos_offset + i * vert_size_B, sizeof(::Vec3f));
+				std::memcpy(&vert_pos.x, src_vertex_data + pos_offset + i * vert_size_B, sizeof(::Vec3f));
 			else
 			{
 				uint16 vals[3];
