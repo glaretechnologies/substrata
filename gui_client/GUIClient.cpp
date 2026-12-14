@@ -984,7 +984,7 @@ void GUIClient::makeShaders()
 #endif
 		const std::string version_directive    = opengl_engine->getVersionDirective();
 		const std::string preprocessor_defines_vert = opengl_engine->getPreprocessorDefinesWithCommonVertStructs();
-		const std::string preprocessor_defines      = opengl_engine->getPreprocessorDefinesWithCommonVertStructs();
+		const std::string preprocessor_defines      = opengl_engine->getPreprocessorDefines();
 				
 		portal_shader_prog = new OpenGLProgram(
 			"portal prog",
