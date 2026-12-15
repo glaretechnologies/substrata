@@ -96,6 +96,8 @@ public:
 
 	FogWorldSettings fog_settings;
 
+	float water_turbidity; // [0, 1].  0 = clear ocean, 1 = coastal.  Controls water absorption and scattering.  Not part of TerrainSpec so that changing it doesn't reload the terrain.
+
 	uint32 flags;
 
 	static const uint32 USE_SPAWN_POINT_FLAG = 1;

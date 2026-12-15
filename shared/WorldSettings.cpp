@@ -79,6 +79,8 @@ WorldSettings::WorldSettings()
 	sun_phi = 1.f;
 	sun_theta = Maths::pi<float>() / 4;
 
+	water_turbidity = 0.2f;
+
 	spawn_point = Vec3d(0.0);
 	flags = 0;
 
@@ -151,7 +153,7 @@ void WorldSettings::getDependencyURLSet(std::set<DependencyURL>& URLs_out)
 }
 
 
-static const uint32 WORLDSETTINGS_SERIALISATION_VERSION = 9;
+static const uint32 WORLDSETTINGS_SERIALISATION_VERSION = 10;
 
 
 void WorldSettings::writeToStream(OutStream& stream) const
@@ -206,6 +208,8 @@ void WorldSettings::writeToStream(OutStream& stream) const
 
 	precipitation_particle_params.writeToStream(buffer); // New in v9
 
+	buffer.writeFloat(water_turbidity); // New in v10
+
 	// Go back and write size of buffer to buffer size field
 	const uint32 buffer_size = (uint32)buffer.buf.size();
 	std::memcpy(buffer.buf.data() + sizeof(uint32), &buffer_size, sizeof(uint32));
@@ -223,6 +227,8 @@ void WorldSettings::copyNetworkStateFrom(const WorldSettings& other)
 	sun_phi   = other.sun_phi;
 
 	fog_settings = other.fog_settings;
+
+	water_turbidity = other.water_turbidity;
 
 	flags = other.flags;
 	spawn_point = other.spawn_point;
@@ -310,6 +316,12 @@ void readWorldSettingsFromStream(InStream& stream_, WorldSettings& settings)
 
 	if(version >= 9)
 		settings.precipitation_particle_params.readFromStream(buffer_stream, WorldSettings::MAX_NUM_PRECIPITATION_PARTICLES); // Clamps the params to their ranges.
+
+	if(version >= 10)
+	{
+		const float turbidity = buffer_stream.readFloat();
+		settings.water_turbidity = isFinite(turbidity) ? myClamp(turbidity, 0.f, 1.f) : 0.2f;
+	}
 
 	// We effectively skip any remaining data we have not processed by discarding buffer_stream.
 }

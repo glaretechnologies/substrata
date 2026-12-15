@@ -6,7 +6,7 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>400</width>
+    <width>267</width>
     <height>600</height>
    </rect>
   </property>
@@ -105,6 +105,12 @@
       </property>
       <item>
        <widget class="IndigoDoubleSpinBox" name="velocityXDoubleSpinBox">
+        <property name="minimumSize">
+         <size>
+          <width>50</width>
+          <height>0</height>
+         </size>
+        </property>
         <property name="minimum">
          <double>-1000.000000000000000</double>
         </property>
@@ -118,6 +124,12 @@
       </item>
       <item>
        <widget class="IndigoDoubleSpinBox" name="velocityYDoubleSpinBox">
+        <property name="minimumSize">
+         <size>
+          <width>50</width>
+          <height>0</height>
+         </size>
+        </property>
         <property name="minimum">
          <double>-1000.000000000000000</double>
         </property>
@@ -131,6 +143,12 @@
       </item>
       <item>
        <widget class="IndigoDoubleSpinBox" name="velocityZDoubleSpinBox">
+        <property name="minimumSize">
+         <size>
+          <width>50</width>
+          <height>0</height>
+         </size>
+        </property>
         <property name="minimum">
          <double>-1000.000000000000000</double>
         </property>

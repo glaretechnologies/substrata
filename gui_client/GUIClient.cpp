@@ -18502,6 +18502,9 @@ void GUIClient::applyWorldSettingsToOpenGLEngine()
 		opengl_engine->getCurrentScene()->fog_settings.layer_0_B = 1.f / sanitiseScaleHeight(this->connected_world_settings.fog_settings.layer_0_scale_height);
 		opengl_engine->getCurrentScene()->fog_settings.layer_1_A = sanitiseA(this->connected_world_settings.fog_settings.layer_1_A);
 		opengl_engine->getCurrentScene()->fog_settings.layer_1_B = 1.f / sanitiseScaleHeight(this->connected_world_settings.fog_settings.layer_1_scale_height);
+
+		const float turbidity = this->connected_world_settings.water_turbidity;
+		opengl_engine->getCurrentScene()->water_turbidity = isFinite(turbidity) ? myClamp(turbidity, 0.f, 1.f) : 0.2f;
 	}
 
 	updatePrecipitationEmitter();
