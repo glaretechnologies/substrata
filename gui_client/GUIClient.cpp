@@ -2263,18 +2263,13 @@ void GUIClient::createGLAndPhysicsObsForText(const Matrix4f& ob_to_world_matrix,
 		gl_mat_0.alpha = ob->materials[0]->opacity.val;
 		gl_mat_0.transparent = BitUtils::isBitSet(ob->materials[0]->flags, WorldMaterial::HOLOGRAM_FLAG);
 
-		if(ob->materials[0]->emission_lum_flux_or_lum > 0)
-			gl_mat_0.emission_texture = atlas_texture;
-
 		if(BitUtils::isBitSet(ob->materials[0]->flags, WorldMaterial::HOLOGRAM_FLAG))
 			gl_mat_0.alpha_blend = false;
-
 	}
 
 	gl_mat_0.tex_matrix = Matrix2f::identity();
-	//gl_mat_0.albedo_texture = atlas_texture;
-	gl_mat_0.transmission_texture = atlas_texture;
-
+	gl_mat_0.albedo_texture = atlas_texture;
+	gl_mat_0.tex_path.clear();
 
 
 	opengl_ob->ob_to_world_matrix = ob_to_world_matrix;
@@ -16533,7 +16528,7 @@ void GUIClient::createPathControlledPathVisObjects(const WorldObject& ob)
 					opengl_ob->materials.resize(1);
 					opengl_ob->materials[0].alpha_blend = true; // Make use alpha blending
 					opengl_ob->materials[0].sdf_text = true;
-					opengl_ob->materials[0].transmission_texture = atlas_texture;
+					opengl_ob->materials[0].albedo_texture = atlas_texture;
 					opengl_ob->materials[0].albedo_linear_rgb = Colour3f(0.0f, 0.2f, 0.0f);
 					opengl_ob->materials[0].fresnel_scale = 0;
 
