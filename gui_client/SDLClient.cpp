@@ -632,6 +632,7 @@ int main(int argc, char** argv)
 			settings.max_tex_GPU_mem_usage = 128 * 1024 * 1024ull;
 			settings.max_tex_CPU_mem_usage = 32  * 1024 * 1024ull;
 			settings.shadow_mapping_detail = OpenGLEngineSettings::ShadowMappingDetail_low;
+			settings.static_shadow_maps = false; // Shadows only out to the end of the dynamic cascades (36 m).
 		}
 
 		opengl_engine = new OpenGLEngine(settings);
