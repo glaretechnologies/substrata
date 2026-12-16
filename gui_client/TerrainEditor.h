@@ -24,15 +24,23 @@ enum TerrainMaskMapType
 };
 
 
+enum TerrainMaskBrushShape
+{
+	TerrainMaskBrushShape_Circle,   // Soft-edged circle centred on the cursor, painted continuously while dragging.
+	TerrainMaskBrushShape_Rectangle // Axis-aligned rectangle dragged out from corner to corner, filled with hard edges when the drag finishes.
+};
+
+
 struct TerrainMaskBrush
 {
-	TerrainMaskBrush() : map_type(TerrainMaskMapType_Mask), channel(2), target_value(1), radius_m(50), strength(0.5f) {}
+	TerrainMaskBrush() : shape(TerrainMaskBrushShape_Circle), map_type(TerrainMaskMapType_Mask), channel(2), target_value(1), radius_m(20), strength(0.5f) {}
 
+	TerrainMaskBrushShape shape;
 	TerrainMaskMapType map_type;
 	int channel; // Mask map channel to paint.  Ignored for the tree mask map, which is single-channel.
 	float target_value; // Painted values move towards this value, in [0, 1].
-	float radius_m;
-	float strength; // Rate at which painted values move towards target_value, in [0, 1].
+	float radius_m; // Circle brush radius.  Not used by the rectangle brush.
+	float strength; // In [0, 1].  Circle brush: rate at which painted values move towards target_value.  Rectangle brush: fraction of the way painted values move towards target_value.
 };
 
 
@@ -65,9 +73,9 @@ public:
 	bool updateCursor(const Vec4f& origin, const Vec4f& unit_dir, const TerrainMaskBrush& brush, bool paint_mode_active);
 	void hideCursor();
 
-	void startStroke();
-	void think(const TerrainMaskBrush& brush, float dt); // Paints at the cursor position, if a stroke is active and the cursor is on the terrain.
-	void finishStroke();
+	void startStroke(const TerrainMaskBrush& brush); // Call after updateCursor() has returned true.  A rectangle brush stroke starts its rectangle at the cursor position.
+	void think(const TerrainMaskBrush& brush, float dt); // If a stroke is active and the cursor is on the terrain: circle brush paints at the cursor position, rectangle brush updates the rectangle preview.
+	void finishStroke(); // A rectangle brush stroke fills its rectangle here.
 	bool isStrokeActive() const { return stroke_active; }
 
 	bool canUndo() const { return !undo_strokes.empty(); }
@@ -83,7 +91,13 @@ private:
 
 	bool isSectionInSpec(int section_index) const;
 	bool traceRayAgainstHeightfield(const Vec4f& origin, const Vec4f& unit_dir, float max_t, float& hit_t_out) const;
-	void paint(const TerrainMaskBrush& brush, float centre_x, float centre_y, float dt);
+	void paintCircle(const TerrainMaskBrush& brush, float centre_x, float centre_y, float dt);
+	void paintRectangle(const TerrainMaskBrush& brush, const Vec4f& corner_a, const Vec4f& corner_b);
+	// Paint the pixels in the world-space region [min_x, max_x] x [min_y, max_y], moving each pixel towards brush.target_value by alpha_func(pixel world x, pixel world y).  Pixels with alpha <= 0 are left alone.
+	template <class AlphaFunc>
+	void paintRegion(const TerrainMaskBrush& brush, float min_x, float min_y, float max_x, float max_y, AlphaFunc alpha_func);
+	void updateRectPreview(const Vec4f& corner_a, const Vec4f& corner_b);
+	void hideRectPreview();
 	ImageMapUInt8* getOrMakeEditableMap(int section_index, TerrainMaskMapType map_type);
 	void mapRegionChanged(int section_index, TerrainMaskMapType map_type, int y0, int y1);
 	js::AABBox sectionPixelRegionAABBWS(int section_index, const ImageMapUInt8& map, int x0, int y0, int x1, int y1) const;
@@ -112,6 +126,9 @@ private:
 	Vec4f cursor_pos_ws;
 	Colour3f cursor_colour; // Non-linear sRGB colour of the cursor material
 
+	GLObjectRef rect_preview_gl_ob; // Translucent box showing the rectangle being dragged out by a rectangle brush stroke.
+	bool rect_preview_inserted;
+
 	// State for the current stroke, for each map painted so far in the stroke.
 	struct StrokeMap
 	{
@@ -122,6 +139,9 @@ private:
 	};
 	std::vector<StrokeMap> stroke_maps;
 	bool stroke_active;
+	TerrainMaskBrush stroke_brush; // Brush the current stroke was started with.
+	Vec4f rect_start_pos_ws; // Rectangle brush: corner where the stroke started.
+	Vec4f rect_end_pos_ws; // Rectangle brush: last on-terrain cursor position during the stroke.
 	bool stroke_painted_vegetation; // Was the vegetation channel of a mask map painted in the current stroke?  It affects the terrain height, so requires a terrain mesh rebuild.
 
 	js::AABBox pending_vegetation_invalidate_aabb; // Region painted that the terrain scattering hasn't been told about yet.

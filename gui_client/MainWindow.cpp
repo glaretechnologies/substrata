@@ -3865,11 +3865,11 @@ void MainWindow::on_actionOptions_triggered()
 void MainWindow::on_actionUndo_triggered()
 {
 	// While terrain mask painting, undo undoes paint strokes instead of object changes.
-	/*if(gui_client.terrain_mask_painting_enabled)
+	if(gui_client.terrain_mask_painting_enabled)
 	{
 		gui_client.undoTerrainMaskStroke();
 		return;
-	}*/
+	}
 
 	try
 	{

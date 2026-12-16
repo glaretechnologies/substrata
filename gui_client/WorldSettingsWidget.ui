@@ -140,6 +140,30 @@
         </property>
        </widget>
       </item>
+      <item row="4" column="0">
+       <widget class="QLabel" name="terrainMaskBrushShapeLabel">
+        <property name="text">
+         <string>Brush shape</string>
+        </property>
+       </widget>
+      </item>
+      <item row="4" column="1">
+       <widget class="QComboBox" name="terrainMaskBrushShapeComboBox">
+        <property name="toolTip">
+         <string>Circle: paints continuously while dragging.  Rectangle: drag from one corner to the opposite corner; the rectangle is filled when the mouse button is released, moving values towards the target by the brush strength (1 = fully).</string>
+        </property>
+        <item>
+         <property name="text">
+          <string>Circle</string>
+         </property>
+        </item>
+        <item>
+         <property name="text">
+          <string>Rectangle</string>
+         </property>
+        </item>
+       </widget>
+      </item>
       <item row="5" column="1">
        <widget class="QDoubleSpinBox" name="terrainMaskBrushRadiusDoubleSpinBox">
         <property name="decimals">
@@ -155,7 +179,7 @@
          <double>5.000000000000000</double>
         </property>
         <property name="value">
-         <double>50.000000000000000</double>
+         <double>20.000000000000000</double>
         </property>
        </widget>
       </item>

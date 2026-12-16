@@ -18,6 +18,7 @@ Copyright Glare Technologies Limited 2026 -
 #include <utils/StringUtils.h>
 #include <utils/Exception.h>
 #include <cstring>
+#include <limits>
 
 
 static const int MAX_NUM_UNDO_STROKES = 32;
@@ -31,7 +32,10 @@ TerrainEditor::TerrainEditor(OpenGLEngine* opengl_engine_, const Reference<Terra
 	cursor_inserted(false),
 	cursor_on_terrain(false),
 	cursor_pos_ws(0, 0, 0, 1),
+	rect_preview_inserted(false),
 	stroke_active(false),
+	rect_start_pos_ws(0, 0, 0, 1),
+	rect_end_pos_ws(0, 0, 0, 1),
 	stroke_painted_vegetation(false),
 	pending_vegetation_invalidate_aabb(js::AABBox::emptyAABBox()),
 	time_since_vegetation_invalidate(0),
@@ -52,6 +56,12 @@ TerrainEditor::TerrainEditor(OpenGLEngine* opengl_engine_, const Reference<Terra
 	material.alpha = 0.4f;
 	material.simple_double_sided = true;
 	cursor_gl_ob->setSingleMaterial(material);
+
+	rect_preview_gl_ob = opengl_engine->allocateObject();
+	rect_preview_gl_ob->ob_to_world_matrix = Matrix4f::identity();
+	rect_preview_gl_ob->mesh_data = MeshPrimitiveBuilding::makeCubeMesh(*opengl_engine->vert_buf_allocator);
+	material.alpha = 0.3f;
+	rect_preview_gl_ob->setSingleMaterial(material);
 }
 
 
@@ -64,6 +74,8 @@ void TerrainEditor::shutdown()
 {
 	hideCursor();
 	cursor_gl_ob = NULL;
+	hideRectPreview();
+	rect_preview_gl_ob = NULL;
 }
 
 
@@ -140,7 +152,8 @@ bool TerrainEditor::updateCursor(const Vec4f& origin, const Vec4f& unit_dir, con
 			cursor_gl_ob->materials[0].albedo_linear_rgb = toLinearSRGB(colour);
 		}
 
-		const float r = brush.radius_m;
+		// The rectangle brush has no radius, so its cursor is a small marker that stays the same size on screen.
+		const float r = (brush.shape == TerrainMaskBrushShape_Rectangle) ? myMax(0.2f, hit_t * 0.01f) : brush.radius_m;
 		const float h = r * 0.5f + 2.f;
 		cursor_gl_ob->ob_to_world_matrix = Matrix4f::translationMatrix(cursor_pos_ws[0], cursor_pos_ws[1], cursor_pos_ws[2] - h * 0.5f) * Matrix4f::scaleMatrix(r, r, h);
 		if(cursor_inserted)
@@ -168,21 +181,40 @@ void TerrainEditor::hideCursor()
 }
 
 
-void TerrainEditor::startStroke()
+void TerrainEditor::startStroke(const TerrainMaskBrush& brush)
 {
 	if(stroke_active)
 		finishStroke();
 
 	stroke_active = true;
+	stroke_brush = brush;
 	stroke_painted_vegetation = false;
 	stroke_maps.clear();
+
+	if(brush.shape == TerrainMaskBrushShape_Rectangle)
+	{
+		rect_start_pos_ws = cursor_pos_ws;
+		rect_end_pos_ws = cursor_pos_ws;
+
+		// Colour the preview the same as the cursor, which updateCursor() has just set for the paint mode.
+		if(rect_preview_gl_ob)
+			rect_preview_gl_ob->materials[0].albedo_linear_rgb = toLinearSRGB(cursor_colour);
+	}
 }
 
 
 void TerrainEditor::think(const TerrainMaskBrush& brush, float dt)
 {
 	if(stroke_active && cursor_on_terrain)
-		paint(brush, cursor_pos_ws[0], cursor_pos_ws[1], dt);
+	{
+		if(stroke_brush.shape == TerrainMaskBrushShape_Rectangle)
+		{
+			rect_end_pos_ws = cursor_pos_ws;
+			updateRectPreview(rect_start_pos_ws, rect_end_pos_ws);
+		}
+		else
+			paintCircle(brush, cursor_pos_ws[0], cursor_pos_ws[1], dt);
+	}
 
 	time_since_vegetation_invalidate += dt;
 	if(time_since_vegetation_invalidate >= VEGETATION_INVALIDATE_PERIOD && !pending_vegetation_invalidate_aabb.isEmpty())
@@ -202,6 +234,13 @@ void TerrainEditor::finishStroke()
 {
 	if(!stroke_active)
 		return;
+
+	if(stroke_brush.shape == TerrainMaskBrushShape_Rectangle)
+	{
+		hideRectPreview();
+		paintRectangle(stroke_brush, rect_start_pos_ws, rect_end_pos_ws);
+	}
+
 	stroke_active = false;
 
 	if(stroke_maps.empty())
@@ -428,18 +467,17 @@ ImageMapUInt8* TerrainEditor::getOrMakeEditableMap(int section_index, TerrainMas
 }
 
 
-void TerrainEditor::paint(const TerrainMaskBrush& brush, float centre_x, float centre_y, float dt)
+template <class AlphaFunc>
+void TerrainEditor::paintRegion(const TerrainMaskBrush& brush, float min_x, float min_y, float max_x, float max_y, AlphaFunc alpha_func)
 {
 	const float section_w = terrain_system->terrain_section_w;
-	const float r = myMax(0.01f, brush.radius_m);
 
-	// Find the range of terrain sections the brush touches.
-	const int begin_section_x = Maths::floorToInt((centre_x - r) / section_w + 0.5f);
-	const int end_section_x   = Maths::floorToInt((centre_x + r) / section_w + 0.5f);
-	const int begin_section_y = Maths::floorToInt((centre_y - r) / section_w + 0.5f);
-	const int end_section_y   = Maths::floorToInt((centre_y + r) / section_w + 0.5f);
+	// Find the range of terrain sections the region touches.
+	const int begin_section_x = Maths::floorToInt(min_x / section_w + 0.5f);
+	const int end_section_x   = Maths::floorToInt(max_x / section_w + 0.5f);
+	const int begin_section_y = Maths::floorToInt(min_y / section_w + 0.5f);
+	const int end_section_y   = Maths::floorToInt(max_y / section_w + 0.5f);
 
-	const float alpha_max = myClamp(brush.strength * 8.f * dt, 0.f, 1.f);
 	const float target = myClamp(brush.target_value, 0.f, 1.f) * 255.f;
 
 	for(int section_y=begin_section_y; section_y<=end_section_y; ++section_y)
@@ -468,15 +506,10 @@ void TerrainEditor::paint(const TerrainMaskBrush& brush, float centre_x, float c
 		const bool remove_other_ground_types = (brush.map_type == TerrainMaskMapType_Mask) && (channel <= 2) && (brush.target_value >= 0.5f);
 
 		// Pixel (x, y) is at section-normalised coordinates (x / W, y / H).  See TerrainSystem::evalTerrainMask().
-		const float px_per_m_x = W / section_w;
-		const float px_per_m_y = H / section_w;
-		const float centre_px = (centre_x / section_w + 0.5f - section_x) * W;
-		const float centre_py = (centre_y / section_w + 0.5f - section_y) * H;
-
-		const int x0 = myMax(0,     Maths::floorToInt(centre_px - r * px_per_m_x));
-		const int x1 = myMin(W - 1, Maths::floorToInt(centre_px + r * px_per_m_x) + 1);
-		const int y0 = myMax(0,     Maths::floorToInt(centre_py - r * px_per_m_y));
-		const int y1 = myMin(H - 1, Maths::floorToInt(centre_py + r * px_per_m_y) + 1);
+		const int x0 = myMax(0,     Maths::floorToInt((min_x / section_w + 0.5f - section_x) * W));
+		const int x1 = myMin(W - 1, Maths::floorToInt((max_x / section_w + 0.5f - section_x) * W) + 1);
+		const int y0 = myMax(0,     Maths::floorToInt((min_y / section_w + 0.5f - section_y) * H));
+		const int y1 = myMin(H - 1, Maths::floorToInt((max_y / section_w + 0.5f - section_y) * H) + 1);
 		if(x0 > x1 || y0 > y1)
 			continue;
 
@@ -508,13 +541,11 @@ void TerrainEditor::paint(const TerrainMaskBrush& brush, float centre_x, float c
 		for(int y=y0; y<=y1; ++y)
 		for(int x=x0; x<=x1; ++x)
 		{
-			const float dx = (x - centre_px) / px_per_m_x;
-			const float dy = (y - centre_py) / px_per_m_y;
-			const float d = std::sqrt(dx*dx + dy*dy);
-			if(d >= r)
+			const float pixel_x_ws = (section_x + (float)x / W - 0.5f) * section_w;
+			const float pixel_y_ws = (section_y + (float)y / H - 0.5f) * section_w;
+			const float alpha = alpha_func(pixel_x_ws, pixel_y_ws);
+			if(alpha <= 0)
 				continue;
-
-			const float alpha = alpha_max * (1.f - Maths::smoothStep(0.f, 1.f, d / r));
 
 			uint8* const pixel = map->getPixel(x, y);
 			const float new_v = pixel[channel] + (target - pixel[channel]) * alpha;
@@ -532,6 +563,83 @@ void TerrainEditor::paint(const TerrainMaskBrush& brush, float centre_x, float c
 		if(brush.map_type == TerrainMaskMapType_Mask && (channel == 2 || remove_other_ground_types)) // The vegetation channel was changed.
 			stroke_painted_vegetation = true;
 	}
+}
+
+
+void TerrainEditor::paintCircle(const TerrainMaskBrush& brush, float centre_x, float centre_y, float dt)
+{
+	const float r = myMax(0.01f, brush.radius_m);
+	const float alpha_max = myClamp(brush.strength * 8.f * dt, 0.f, 1.f);
+
+	paintRegion(brush, centre_x - r, centre_y - r, centre_x + r, centre_y + r, [&](float x, float y) -> float
+	{
+		const float dx = x - centre_x;
+		const float dy = y - centre_y;
+		const float d = std::sqrt(dx*dx + dy*dy);
+		return (d < r) ? alpha_max * (1.f - Maths::smoothStep(0.f, 1.f, d / r)) : 0.f;
+	});
+}
+
+
+void TerrainEditor::paintRectangle(const TerrainMaskBrush& brush, const Vec4f& corner_a, const Vec4f& corner_b)
+{
+	const float min_x = myMin(corner_a[0], corner_b[0]);
+	const float min_y = myMin(corner_a[1], corner_b[1]);
+	const float max_x = myMax(corner_a[0], corner_b[0]);
+	const float max_y = myMax(corner_a[1], corner_b[1]);
+	if(max_x <= min_x || max_y <= min_y) // A click without a drag paints nothing.
+		return;
+
+	const float alpha = myClamp(brush.strength, 0.f, 1.f);
+
+	paintRegion(brush, min_x, min_y, max_x, max_y, [&](float x, float y) -> float
+	{
+		return (x >= min_x && x <= max_x && y >= min_y && y <= max_y) ? alpha : 0.f;
+	});
+}
+
+
+void TerrainEditor::updateRectPreview(const Vec4f& corner_a, const Vec4f& corner_b)
+{
+	if(!rect_preview_gl_ob)
+		return;
+
+	const float min_x = myMin(corner_a[0], corner_b[0]);
+	const float min_y = myMin(corner_a[1], corner_b[1]);
+	const float w = myMax(0.01f, myMax(corner_a[0], corner_b[0]) - min_x);
+	const float h = myMax(0.01f, myMax(corner_a[1], corner_b[1]) - min_y);
+
+	// Make the box enclose the terrain surface over the rectangle, so it shows the rectangle edges where its sides intersect the terrain, and tints the area inside.
+	float min_z =  std::numeric_limits<float>::infinity();
+	float max_z = -std::numeric_limits<float>::infinity();
+	const int RES = 8;
+	for(int y=0; y<=RES; ++y)
+	for(int x=0; x<=RES; ++x)
+	{
+		const float z = terrain_system->evalTerrainHeight(min_x + w * x / RES, min_y + h * y / RES, /*quad_w=*/1.f);
+		min_z = myMin(min_z, z);
+		max_z = myMax(max_z, z);
+	}
+	const float margin = 1.f + myMax(w, h) * 0.01f;
+	min_z -= margin;
+	max_z += margin;
+
+	rect_preview_gl_ob->ob_to_world_matrix = Matrix4f::translationMatrix(min_x, min_y, min_z) * Matrix4f::scaleMatrix(w, h, max_z - min_z);
+	if(rect_preview_inserted)
+		opengl_engine->updateObjectTransformData(*rect_preview_gl_ob);
+	else
+	{
+		opengl_engine->addObject(rect_preview_gl_ob);
+		rect_preview_inserted = true;
+	}
+}
+
+
+void TerrainEditor::hideRectPreview()
+{
+	if(rect_preview_inserted && rect_preview_gl_ob)
+		opengl_engine->removeObject(rect_preview_gl_ob);
+	rect_preview_inserted = false;
 }
 
 

@@ -15595,7 +15595,7 @@ void GUIClient::mousePressed(MouseEvent& e)
 		TerrainEditor* editor = getOrCreateTerrainEditor();
 		if(editor && editor->updateCursor(cam_controller.getPosition().toVec4fPoint(), getDirForPixelTrace(e.cursor_pos.x, e.cursor_pos.y), terrain_mask_brush, /*paint_mode_active=*/true))
 		{
-			editor->startStroke();
+			editor->startStroke(terrain_mask_brush);
 			ui_interface->setCamRotationOnMouseDragEnabled(false);
 			e.accepted = true;
 			return;

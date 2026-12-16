@@ -54,6 +54,7 @@ WorldSettingsWidget::WorldSettingsWidget(QWidget* parent)
 
 	connect(this->terrainMaskPaintingCheckBox,				SIGNAL(toggled(bool)),				this, SLOT(terrainMaskPaintSettingsChangedSlot()));
 	connect(this->terrainMaskPaintMapComboBox,				SIGNAL(currentIndexChanged(int)),	this, SLOT(terrainMaskPaintSettingsChangedSlot()));
+	connect(this->terrainMaskBrushShapeComboBox,			SIGNAL(currentIndexChanged(int)),	this, SLOT(terrainMaskPaintSettingsChangedSlot()));
 	connect(this->terrainMaskBrushRadiusDoubleSpinBox,		SIGNAL(valueChanged(double)),		this, SLOT(terrainMaskPaintSettingsChangedSlot()));
 	connect(this->terrainMaskBrushStrengthDoubleSpinBox,	SIGNAL(valueChanged(double)),		this, SLOT(terrainMaskPaintSettingsChangedSlot()));
 	connect(this->undoTerrainMaskStrokePushButton,			SIGNAL(clicked()),					this, SLOT(undoTerrainMaskStrokeSlot()));
@@ -331,8 +332,11 @@ void WorldSettingsWidget::terrainMaskPaintSettingsChangedSlot()
 	case 1: brush.map_type = TerrainMaskMapType_Mask;     brush.channel = 1; break; // Sediment
 	default: brush.map_type = TerrainMaskMapType_TreeMask; brush.channel = 0; break;
 	}
+	brush.shape = (terrainMaskBrushShapeComboBox->currentIndex() == 1) ? TerrainMaskBrushShape_Rectangle : TerrainMaskBrushShape_Circle;
 	brush.radius_m = (float)terrainMaskBrushRadiusDoubleSpinBox->value();
 	brush.strength = (float)terrainMaskBrushStrengthDoubleSpinBox->value();
+
+	terrainMaskBrushRadiusDoubleSpinBox->setEnabled(brush.shape == TerrainMaskBrushShape_Circle); // The rectangle brush has no radius.
 
 	main_window->gui_client.setTerrainMaskPaintingEnabled(terrainMaskPaintingCheckBox->isChecked());
 }
