@@ -16,7 +16,7 @@ layout(std430) buffer PerObjectVertUniforms
 uniform int per_ob_data_index;
 #define per_object_data per_object_data_array[per_ob_data_index]
 #else
-layout (std140) uniform PerObjectVertUniforms
+UBO_LAYOUT(PER_OBJECT_VERT_UBO_BINDING_POINT_INDEX) uniform PerObjectVertUniforms
 {
 	PerObjectVertUniformsStruct per_object_data;
 };
