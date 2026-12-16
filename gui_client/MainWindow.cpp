@@ -459,6 +459,7 @@ void MainWindow::initialiseUI()
 	// -------------------------------------------------------------
 	// 2.18 ms CPU, 4.53 ms GPU
 	//
+	// It also currently draws garbage vertex data on AMD due to a driver bug, see comment in OpenGLEngine.cpp at ob_and_mat_indices_ssbo->invalidateBufferData().
 	ui->glWidget->allow_multi_draw_indirect = false;
 
 	//if(args.isArgPresent("--no_MDI"))
