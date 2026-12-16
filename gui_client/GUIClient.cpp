@@ -967,34 +967,35 @@ GUIClient::~GUIClient()
 
 void GUIClient::makeShaders()
 {
+	std::string use_shader_dir = base_dir_path + "/data/shaders";
+#if BUILD_TESTS && defined(SUBSTRATA_DEV_TRUNK_DIR)
+	// For development, load shaders straight from the repo dir.  Set with the SUBSTRATA_SHADER_TRUNK_DIR CMake cache var.
+	use_shader_dir = std::string(SUBSTRATA_DEV_TRUNK_DIR) + "/shaders";
+#endif
+	const std::string version_directive         = opengl_engine->getVersionDirective();
+	const std::string preprocessor_defines_vert = opengl_engine->getPreprocessorDefinesWithCommonVertStructs();
+	const std::string preprocessor_defines      = opengl_engine->getPreprocessorDefines();
+
 	// Make shader for parcels
 	{
-		const std::string use_shader_dir = base_dir_path + "/data/shaders";
-		const std::string version_directive    = opengl_engine->getVersionDirective();
-		const std::string preprocessor_defines = opengl_engine->getPreprocessorDefines();
-				
 		parcel_shader_prog = new OpenGLProgram(
 			"parcel hologram prog",
-			new OpenGLShader(use_shader_dir + "/parcel_vert_shader.glsl", version_directive, preprocessor_defines, GL_VERTEX_SHADER),
-			new OpenGLShader(use_shader_dir + "/parcel_frag_shader.glsl", version_directive, preprocessor_defines, GL_FRAGMENT_SHADER),
+			new OpenGLShader(use_shader_dir + "/parcel_vert_shader.glsl", version_directive, preprocessor_defines_vert, GL_VERTEX_SHADER),
+			new OpenGLShader(use_shader_dir + "/parcel_frag_shader.glsl", version_directive, preprocessor_defines,      GL_FRAGMENT_SHADER),
 			opengl_engine->getAndIncrNextProgramIndex(),
 			/*wait for build to complete=*/!opengl_engine->parallel_shader_compile_support
 		);
-		opengl_engine->addProgram(parcel_shader_prog);
 		// Let any glare::Exception thrown fall through to below.
+
+		// If the program is still building, OpenGLEngine::finishBuildingProg() will bind the common vert uniform blocks when it has finished.
+		parcel_shader_prog->uses_vert_uniform_buf_obs = true;
+		opengl_engine->addProgram(parcel_shader_prog);
+		if(parcel_shader_prog->isBuilt())
+			opengl_engine->bindCommonVertUniformBlocksToProgram(parcel_shader_prog);
 	}
 	
 	// Make shader for portal
 	{
-		std::string use_shader_dir = base_dir_path + "/data/shaders";
-#if BUILD_TESTS && defined(SUBSTRATA_DEV_TRUNK_DIR)
-		// For development, load shader straight from the repo dir.  Set with the SUBSTRATA_SHADER_TRUNK_DIR CMake cache var.
-		use_shader_dir = std::string(SUBSTRATA_DEV_TRUNK_DIR) + "/shaders";
-#endif
-		const std::string version_directive    = opengl_engine->getVersionDirective();
-		const std::string preprocessor_defines_vert = opengl_engine->getPreprocessorDefinesWithCommonVertStructs();
-		const std::string preprocessor_defines      = opengl_engine->getPreprocessorDefines();
-				
 		portal_shader_prog = new OpenGLProgram(
 			"portal prog",
 			new OpenGLShader(use_shader_dir + "/portal_vert_shader.glsl", version_directive, preprocessor_defines_vert, GL_VERTEX_SHADER),
