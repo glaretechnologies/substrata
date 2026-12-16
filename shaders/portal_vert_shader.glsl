@@ -9,7 +9,7 @@ out vec2 texture_coords;
 
 #if PER_OB_DATA_SSBO
 // The data for all objects is in an SSBO, and per_ob_data_index, which is set for each object drawn, selects the data for this object.
-layout(std430) buffer PerObjectVertUniforms
+SSBO_LAYOUT(PER_OB_VERT_DATA_SSBO_BINDING_POINT_INDEX) readonly buffer PerObjectVertUniforms
 {
 	PerObjectVertUniformsStruct per_object_data_array[];
 };
