@@ -102,17 +102,6 @@ public:
 	};
 
 
-	struct GrassChunk
-	{
-		GLObjectRef grass_gl_ob;
-	};
-
-	struct NearGrassChunk
-	{
-		GLObjectRef grass_gl_ob;
-	};
-
-
 	struct GridScatterChunk
 	{
 		GridScatterChunk() : valid(true) {}
@@ -120,6 +109,7 @@ public:
 		GLObjectRef imposters_gl_ob;
 		bool valid;
 	};
+
 	struct GridScatter : public RefCounted
 	{
 		GridScatter()
@@ -150,13 +140,9 @@ public:
 		Reference<SSBO> precomputed_points_ssbo;
 	};
 
-
-
 private:
 	void updateCamposForGridScatter(const Vec3d& campos, glare::StackAllocator& bump_allocator, GridScatter& grid_scatter);
 	void makeTreeChunk(int chunk_x_index, int chunk_y_index, glare::StackAllocator& bump_allocator, LargeTreeChunk& chunk);
-	//void makeGrassChunk(int chunk_x_index, int chunk_y_index, glare::BumpAllocator& bump_allocator, GrassChunk& chunk);
-	//void makeNearGrassChunk(int chunk_x_index, int chunk_y_index, glare::BumpAllocator& bump_allocator, NearGrassChunk& chunk);
 	void makeGridScatterChunk(int chunk_x_index, int chunk_y_index, glare::StackAllocator& bump_allocator, GridScatter& grid_scatter, GridScatterChunk& chunk);
 	void updateGridScatterChunkWithComputeShader(int chunk_x_index, int chunk_y_index, GridScatter& grid_scatter, GridScatterChunk& chunk);
 
@@ -165,7 +151,6 @@ private:
 	GLObjectRef makeUninitialisedImposterGLOb(glare::StackAllocator& bump_allocator, const js::Vector<PrecomputedPoint, 16>& precomputed_points);
 
 	void buildVegLocationInfo(int chunk_x_index, int chunk_y_index, float chunk_w_m, float density, float base_scale, glare::StackAllocator& bump_allocator, js::Vector<VegetationLocationInfo, 16>& locations_out);
-	//void buildVegLocationInfoWithPrecomputedPoints(int chunk_x_index, int chunk_y_index, float chunk_w_m, float density, float base_scale, glare::BumpAllocator& bump_allocator, js::Vector<PrecomputedPoint, 16>& points, js::Vector<VegetationLocationInfo, 16>& locations_out);
 	void rebuildDetailMaskMapSection(int section_x, int section_y);
 	struct DetailMaskMapSection;
 	void startDetailMaskReadback(DetailMaskMapSection& section);
@@ -197,19 +182,8 @@ private:
 	Vec2i last_ob_centre_i;
 	bool any_tree_ob_chunk_invalidated; // Are there one or more tree object chunks that have been invalidated?
 
-	//Array2D<GrassChunk> grass_chunks;
-	//Vec2i last_grass_centre;
-
-	//Array2D<NearGrassChunk> near_grass_chunks;
-	//Vec2i last_near_grass_centre;
-
-
 	// Used for grass
 	std::vector<Reference<GridScatter>> grid_scatters;
-
-	//js::Vector<VegetationLocationInfo, 16> temp_locations;
-
-	//Reference<OpenGLMeshRenderData> grass_clump_meshdata;
 
 	Reference<OpenGLTexture> grass_texture;
 	Reference<OpenGLTexture> grass_normal_map;

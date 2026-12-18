@@ -61,12 +61,6 @@ static const int TREE_OB_CHUNK_GRID_RES = 17;
 static const int LOG_2_CHUNK_W_RATIO = 4; // = log_2(LARGE_TREE_CHUNK_W / TREE_OB_CHUNK_W)
 //static_assert((1 << LOG_2_CHUNK_W_RATIO) == (int)(LARGE_TREE_CHUNK_W / TREE_OB_CHUNK_W), "LOG_2_CHUNK_W_RATIO");
 
-//static const float GRASS_CHUNK_W = 4; // metres
-//static const int GRASS_CHUNK_GRID_RES = 17;
-
-//static const float NEAR_GRASS_CHUNK_W = 1; // metres
-//static const int NEAR_GRASS_CHUNK_GRID_RES = 9;
-
 
 // NOTE: These can't clash with pther SSBO binding points used.
 static const int VERTEX_DATA_BINDING_POINT_INDEX = 10;
@@ -94,12 +88,6 @@ TerrainScattering::TerrainScattering()
 		chunk.gl_obs.reserve(4);
 		chunk.physics_obs.reserve(4);
 	}
-
-	//grass_chunks.resize(GRASS_CHUNK_GRID_RES, GRASS_CHUNK_GRID_RES);
-	//last_grass_centre = Vec2i(-1000000);
-
-	//near_grass_chunks.resize(NEAR_GRASS_CHUNK_GRID_RES, NEAR_GRASS_CHUNK_GRID_RES);
-	//last_near_grass_centre = Vec2i(-1000000);
 }
 
 
@@ -219,10 +207,9 @@ void TerrainScattering::init(const std::string& base_dir_path, TerrainSystem* te
 	//}
 
 
-	const float widths[]           = { 1,    2,    4,    8,    24 };
-	//const float densities[]        = { 20,   10,   5,    2.5,  0.15f };
-	const float densities[]        = { 20,   7,   4,    1.25,  0.15f };
-	const float begin_fade_fracs[] = { 0.5f, 0.5f, 0.5f, 0.8f, 0.9f };
+	const float widths[]           = { 1,    2,    4,    8,    24    };
+	const float densities[]        = { 20,   7,    4,    1.25, 0.15f };
+	const float begin_fade_fracs[] = { 0.5f, 0.5f, 0.5f, 0.8f, 0.9f  };
 
 	for(size_t i=0; i<staticArrayNumElems(widths); ++i)
 	{
@@ -242,65 +229,6 @@ void TerrainScattering::init(const std::string& base_dir_path, TerrainSystem* te
 		scatter->imposter_width_over_height = 1.6f;
 		scatter->chunks.resize(scatter->grid_res, scatter->grid_res);
 
-		grid_scatters.push_back(scatter);
-	}
-
-	/*for(int i=0; i<4; ++i)
-	{
-		const float chunk_width = std::pow(2.0f, i); // 1, 2, 4, 8
-		const float density = 20 / chunk_width; // (chunk_width*chunk_width); // 100, 25, 6.25, 1.5625
-
-		const int grid_res = 17;
-		const float max_draw_dist = (grid_res / 2) * chunk_width;
-		const float begin_fade_out_distance = max_draw_dist * 0.6f;
-		const float end_fade_out_distance   = max_draw_dist;
-
-		const float prev_chunk_width = std::pow(2.0f, i-1);
-		const float prev_max_draw_dist = (grid_res / 2) * prev_chunk_width;
-		const float prev_begin_fade_out_distance = prev_max_draw_dist * 0.5f;
-		const float prev_end_fade_out_distance   = prev_max_draw_dist;
-
-		const float begin_fade_in_distance = 0; // (i == 0) ? 0.0    : prev_begin_fade_out_distance * 0.6f;
-		const float end_fade_in_distance   = 0.001f; // 1(i == 0) ? 0.001f : prev_end_fade_out_distance   * 0.6f;
-
-		Reference<GridScatter> scatter = new GridScatter();
-		scatter->chunk_width = chunk_width;
-		scatter->grid_res = grid_res;
-		scatter->begin_fade_in_distance = begin_fade_in_distance;
-		scatter->end_fade_in_distance = end_fade_in_distance;
-		scatter->begin_fade_out_distance = begin_fade_out_distance;
-		scatter->end_fade_out_distance   = end_fade_out_distance;
-		scatter->imposter_texture = grass_texture;
-		scatter->density = density;
-		scatter->base_scale = 0.5f;
-		scatter->imposter_width_over_height = 1.6f;
-		scatter->chunks.resize(scatter->grid_res, scatter->grid_res);
-
-		grid_scatters.push_back(scatter);
-	}
-
-	{
-		Reference<GridScatter> scatter = new GridScatter();
-		scatter->chunk_width = 32;
-		scatter->grid_res = 17;
-		const float max_draw_dist = (scatter->grid_res / 2) * scatter->chunk_width;
-		scatter->begin_fade_in_distance = 0;
-		scatter->end_fade_in_distance = 0.001;
-		scatter->begin_fade_out_distance = max_draw_dist * 0.9f;
-		scatter->end_fade_out_distance   = max_draw_dist;
-		scatter->imposter_texture = grass_texture;
-		scatter->density = 0.1f;
-		scatter->base_scale = 0.5f;
-		scatter->imposter_width_over_height = 1.6f;
-		scatter->chunks.resize(scatter->grid_res, scatter->grid_res);
-
-		grid_scatters.push_back(scatter);
-	}*/
-
-	for(size_t i=0; i<grid_scatters.size(); ++i)
-	{
-		Reference<GridScatter> scatter = grid_scatters[i];
-
 		buildPrecomputedPoints(scatter->chunk_width, scatter->density, bump_allocator, scatter->precomputed_points);
 
 		// Build precomputed_points SSBO
@@ -309,54 +237,12 @@ void TerrainScattering::init(const std::string& base_dir_path, TerrainSystem* te
 		scatter->precomputed_points_ssbo->allocate(scatter->precomputed_points.dataSizeBytes(), /*map memory=*/false);
 		scatter->precomputed_points_ssbo->updateData(0, scatter->precomputed_points.data(), scatter->precomputed_points.dataSizeBytes());
 #endif
+
+		grid_scatters.push_back(scatter);
 	}
+
 
 	invalidateAllChunks(); // So that all chunks are built in the first updateCampos() call.
-
-
-	/*{
-		Reference<GridScatter> scatter = new GridScatter();
-		scatter->chunk_width = 8;
-		scatter->grid_res = 17;
-		scatter->begin_fade_out_distance = 0; // (scatter->grid_res / 2       ) * scatter->chunk_width;
-		scatter->end_fade_out_distance   = 0.1; // (scatter->grid_res / 2 + 0.5f) * scatter->chunk_width;
-		scatter->imposter_texture = grass_texture;
-		scatter->density = 2.5;
-		scatter->base_scale = 0.1f;
-		scatter->imposter_width_over_height = 1.6f;
-		scatter->chunks.resize(scatter->grid_res, scatter->grid_res);
-
-		grid_scatters.push_back(scatter);
-	}
-
-	{
-		Reference<GridScatter> scatter = new GridScatter();
-		scatter->chunk_width = 16;
-		scatter->grid_res = 17;
-		scatter->begin_fade_out_distance = 0; // (scatter->grid_res / 2       ) * scatter->chunk_width;
-		scatter->end_fade_out_distance   = 0.1; // (scatter->grid_res / 2 + 0.5f) * scatter->chunk_width;
-		scatter->imposter_texture = grass_texture;
-		scatter->density = 0.7f;
-		scatter->base_scale = 0.1f;
-		scatter->imposter_width_over_height = 1.6f;
-		scatter->chunks.resize(scatter->grid_res, scatter->grid_res);
-
-		grid_scatters.push_back(scatter);
-	}
-	{
-		Reference<GridScatter> scatter = new GridScatter();
-		scatter->chunk_width = 32;
-		scatter->grid_res = 17;
-		scatter->begin_fade_out_distance = 0; // (scatter->grid_res / 2       ) * scatter->chunk_width;
-		scatter->end_fade_out_distance   = 0.1; // (scatter->grid_res / 2 + 0.5f) * scatter->chunk_width;
-		scatter->imposter_texture = grass_texture;
-		scatter->density = 0.2f;
-		scatter->base_scale = 0.1f;
-		scatter->imposter_width_over_height = 1.6f;
-		scatter->chunks.resize(scatter->grid_res, scatter->grid_res);
-
-		grid_scatters.push_back(scatter);
-	}*/
 
 
 	//----------------------- Scatter compute shader -------------------------
@@ -474,7 +360,6 @@ void TerrainScattering::invalidateAllChunks()
 		grid_scatter.any_chunk_invalidated = true;
 	}
 }
-
 
 
 // Marks large tree chunks with unwrapped chunk indices in [start_x, end_x) x [start_y, end_y) as invalid.
@@ -915,7 +800,6 @@ void TerrainScattering::updateCampos(const Vec3d& campos, glare::StackAllocator&
 	}
 
 
-#if 1
 	const int large_chunk_centre_x = Maths::floorToInt(campos.x / LARGE_TREE_CHUNK_W);
 	const int large_chunk_centre_y = Maths::floorToInt(campos.y / LARGE_TREE_CHUNK_W);
 	
@@ -1102,137 +986,17 @@ void TerrainScattering::updateCampos(const Vec3d& campos, glare::StackAllocator&
 		any_tree_ob_chunk_invalidated = false;
 		//conPrint("Updating tree ob chunks took " + timer.elapsedString());
 	}
-#endif
 
-#if 0
-	//-------------------------------------------- Far Grass (grass imposters / billboards) --------------------------------------------
+
+	if(build_imposters_prog) // Mac doesn't support compute shaders, so build_imposters_prog will be null on mac.  Don't do grid scattering on mac.
 	{
-	const Vec2i grass_centre(
-		Maths::floorToInt(campos.x / GRASS_CHUNK_W),
-		Maths::floorToInt(campos.y / GRASS_CHUNK_W));
-
-	if(grass_centre != last_grass_centre)
-	{
-		const int x0     = grass_centre.x      - GRASS_CHUNK_GRID_RES/2; // unwrapped grid x coordinate of lower left grid cell in square grid around new camera position
-		const int y0     = grass_centre.y      - GRASS_CHUNK_GRID_RES/2;
-		const int old_x0 = last_grass_centre.x - GRASS_CHUNK_GRID_RES/2; // unwrapped grid x coordinate of lower left grid cell in square grid around old camera position
-		const int old_y0 = last_grass_centre.y - GRASS_CHUNK_GRID_RES/2;
-		const int wrapped_x0     = Maths::intMod(x0,     GRASS_CHUNK_GRID_RES); // x0 mod GRASS_CHUNK_GRID_RES                        [Using euclidean modulo]
-		const int wrapped_y0     = Maths::intMod(y0,     GRASS_CHUNK_GRID_RES); // y0 mod GRASS_CHUNK_GRID_RES                        [Using euclidean modulo]
-		const int old_wrapped_x0 = Maths::intMod(old_x0, GRASS_CHUNK_GRID_RES);
-		const int old_wrapped_y0 = Maths::intMod(old_y0, GRASS_CHUNK_GRID_RES);
-
-		// Iterate over wrapped coordinates
-		GrassChunk* const grass_chunks_data = grass_chunks.getData();
-		for(int j=0; j<GRASS_CHUNK_GRID_RES; ++j)
-		for(int i=0; i<GRASS_CHUNK_GRID_RES; ++i)
-		{
-			// Compute old unwrapped cell indices
-			// See if they are in range of new camera position
-			// If not unload objects in that cell, and load in objects for new camera position
-
-			// Compute old unwrapped cell indices:
-			const int old_x = old_x0 + i - old_wrapped_x0 + ((i >= old_wrapped_x0) ? 0 : GRASS_CHUNK_GRID_RES);
-			const int old_y = old_y0 + j - old_wrapped_y0 + ((j >= old_wrapped_y0) ? 0 : GRASS_CHUNK_GRID_RES);
-
-			if( old_x < x0 || old_x >= x0 + GRASS_CHUNK_GRID_RES || 
-				old_y < y0 || old_y >= y0 + GRASS_CHUNK_GRID_RES)
-			{
-				// This chunk is out of range of new camera.
-
-				GrassChunk& chunk = grass_chunks_data[i + j * GRASS_CHUNK_GRID_RES];
-
-				if(chunk.grass_gl_ob.nonNull())
-					opengl_engine->removeObject(chunk.grass_gl_ob);
-
-				// Get unwrapped coords
-				const int x = x0 + i - wrapped_x0 + ((i >= wrapped_x0) ? 0 : GRASS_CHUNK_GRID_RES);
-				const int y = y0 + j - wrapped_y0 + ((j >= wrapped_y0) ? 0 : GRASS_CHUNK_GRID_RES);
-				assert(x >= x0 && x < x0 + GRASS_CHUNK_GRID_RES);
-				assert(y >= y0 && y < y0 + GRASS_CHUNK_GRID_RES);
-
-				makeGrassChunk(x, y, bump_allocator, chunk); // Sets chunk.tree_info and chunk.imposters_gl_ob.
-				if(chunk.grass_gl_ob.nonNull())
-					opengl_engine->addObject(chunk.grass_gl_ob);
-			}
-		}
-
-		last_grass_centre = grass_centre;
-		//conPrint("Updating tree ob chunks took " + timer.elapsedString());
-	}
-	}
-
-	//-------------------------------------------- Near Grass (3d) --------------------------------------------
-	{
-	const Vec2i grass_centre(
-		Maths::floorToInt(campos.x / NEAR_GRASS_CHUNK_W),
-		Maths::floorToInt(campos.y / NEAR_GRASS_CHUNK_W));
-
-	if(grass_centre != last_near_grass_centre)
-	{
-		const int x0     = grass_centre.x           - NEAR_GRASS_CHUNK_GRID_RES/2; // unwrapped grid x coordinate of lower left grid cell in square grid around new camera position
-		const int y0     = grass_centre.y           - NEAR_GRASS_CHUNK_GRID_RES/2;
-		const int old_x0 = last_near_grass_centre.x - NEAR_GRASS_CHUNK_GRID_RES/2; // unwrapped grid x coordinate of lower left grid cell in square grid around old camera position
-		const int old_y0 = last_near_grass_centre.y - NEAR_GRASS_CHUNK_GRID_RES/2;
-		const int wrapped_x0     = Maths::intMod(x0,     NEAR_GRASS_CHUNK_GRID_RES); // x0 mod NEAR_GRASS_CHUNK_GRID_RES                        [Using euclidean modulo]
-		const int wrapped_y0     = Maths::intMod(y0,     NEAR_GRASS_CHUNK_GRID_RES); // y0 mod NEAR_GRASS_CHUNK_GRID_RES                        [Using euclidean modulo]
-		const int old_wrapped_x0 = Maths::intMod(old_x0, NEAR_GRASS_CHUNK_GRID_RES);
-		const int old_wrapped_y0 = Maths::intMod(old_y0, NEAR_GRASS_CHUNK_GRID_RES);
-
-		// Iterate over wrapped coordinates
-		NearGrassChunk* const near_grass_chunks_data = near_grass_chunks.getData();
-		for(int j=0; j<NEAR_GRASS_CHUNK_GRID_RES; ++j)
-		for(int i=0; i<NEAR_GRASS_CHUNK_GRID_RES; ++i)
-		{
-			// Compute old unwrapped cell indices
-			// See if they are in range of new camera position
-			// If not unload objects in that cell, and load in objects for new camera position
-
-			// Compute old unwrapped cell indices:
-			const int old_x = old_x0 + i - old_wrapped_x0 + ((i >= old_wrapped_x0) ? 0 : NEAR_GRASS_CHUNK_GRID_RES);
-			const int old_y = old_y0 + j - old_wrapped_y0 + ((j >= old_wrapped_y0) ? 0 : NEAR_GRASS_CHUNK_GRID_RES);
-
-			if( old_x < x0 || old_x >= x0 + NEAR_GRASS_CHUNK_GRID_RES || 
-				old_y < y0 || old_y >= y0 + NEAR_GRASS_CHUNK_GRID_RES)
-			{
-				// This chunk is out of range of new camera.
-
-				NearGrassChunk& chunk = near_grass_chunks_data[i + j * NEAR_GRASS_CHUNK_GRID_RES];
-
-				if(chunk.grass_gl_ob.nonNull())
-					opengl_engine->removeObject(chunk.grass_gl_ob);
-
-				// Get unwrapped coords
-				const int x = x0 + i - wrapped_x0 + ((i >= wrapped_x0) ? 0 : NEAR_GRASS_CHUNK_GRID_RES);
-				const int y = y0 + j - wrapped_y0 + ((j >= wrapped_y0) ? 0 : NEAR_GRASS_CHUNK_GRID_RES);
-				assert(x >= x0 && x < x0 + NEAR_GRASS_CHUNK_GRID_RES);
-				assert(y >= y0 && y < y0 + NEAR_GRASS_CHUNK_GRID_RES);
-
-				makeNearGrassChunk(x, y, bump_allocator, chunk); // Sets chunk.tree_info and chunk.imposters_gl_ob.
-				if(chunk.grass_gl_ob.nonNull())
-					opengl_engine->addObject(chunk.grass_gl_ob);
-			}
-		}
-
-		last_near_grass_centre = grass_centre;
-		//conPrint("Updating tree ob chunks took " + timer.elapsedString());
-	}
-	}
-#endif
-
-	if(build_imposters_prog.nonNull()) // Mac doesn't support compute shaders, so build_imposters_prog will be null on mac.  Don't do grid scattering on mac.
-	{
-		Timer timer;
+		//Timer timer;
+		
 		for(size_t i=0; i<grid_scatters.size(); ++i)
-		{
-			GridScatter& scatter = *grid_scatters[i];
+			updateCamposForGridScatter(campos, bump_allocator, *grid_scatters[i]);
 
-			updateCamposForGridScatter(campos, bump_allocator, scatter);
-		}
-		if(timer.elapsed() > 0.00001f)
-		{
+		//if(timer.elapsed() > 0.00001f)
 			//conPrint("Updating grid scatters took " + timer.elapsedStringMSWIthNSigFigs(4));
-		}
 	}
 }
 
@@ -1974,27 +1738,6 @@ void TerrainScattering::makeTreeChunk(int chunk_x_index, int chunk_y_index, glar
 	}
 }
 
-#if 0
-void TerrainScattering::makeGrassChunk(int chunk_x_index, int chunk_y_index, glare::StackAllocator& bump_allocator, GrassChunk& chunk)
-{
-	const float density = 10.f;
-	const float base_scale = 0.15f;
-	const float imposter_width_over_height = 1.6f;
-
-	chunk.grass_gl_ob = buildVegLocationsAndImposterGLOb(chunk_x_index, chunk_y_index, GRASS_CHUNK_W, density, base_scale, imposter_width_over_height, bump_allocator, 
-		/*precomputed points=*/NULL, /*locations out=*/temp_locations);
-	if(chunk.grass_gl_ob.nonNull())
-	{
-		chunk.grass_gl_ob->materials[0].albedo_linear_rgb = Colour3f(1.f);
-		chunk.grass_gl_ob->materials[0].materialise_lower_z = 0; // begin fade in distance
-		chunk.grass_gl_ob->materials[0].materialise_upper_z = 0.01; // end fade in distance
-		chunk.grass_gl_ob->materials[0].begin_fade_out_distance = 3;
-		chunk.grass_gl_ob->materials[0].end_fade_out_distance = 4;
-		chunk.grass_gl_ob->materials[0].albedo_texture = grass_texture;
-	}
-}
-#endif
-
 
 void TerrainScattering::makeGridScatterChunk(int chunk_x_index, int chunk_y_index, glare::StackAllocator& bump_allocator, GridScatter& grid_scatter, GridScatterChunk& chunk)
 {
@@ -2210,124 +1953,6 @@ void TerrainScattering::updateGridScatterChunkWithComputeShader(int chunk_x_inde
 		conPrint("updateGridScatterChunkWithComputeShader GPU time: " + doubleToStringNSigFigs(elapsed_ms, 4) + " ms");*/
 	}
 }
-
-
-#if 0
-void TerrainScattering::makeNearGrassChunk(int chunk_x_index, int chunk_y_index, glare::StackAllocator& bump_allocator, NearGrassChunk& chunk)
-{
-	const float density = 10.f;
-	const float base_scale = 0.1f;
-
-	// Build list of vegetation positions
-	buildVegLocationInfo(chunk_x_index, chunk_y_index, NEAR_GRASS_CHUNK_W, density, base_scale, bump_allocator, /*locations_out=*/temp_locations);
-
-	//printVar(temp_locations.size());
-
-	// Make a single 3d model from lots of grass clump models combined
-	if(temp_locations.size() > 0)
-	{
-		Reference<OpenGLMeshRenderData> meshdata = new OpenGLMeshRenderData();
-		meshdata->batches = this->grass_clump_meshdata->batches;
-		meshdata->has_uvs = this->grass_clump_meshdata->has_uvs;
-		meshdata->has_shading_normals = this->grass_clump_meshdata->has_shading_normals;
-		meshdata->has_vert_colours = this->grass_clump_meshdata->has_vert_colours;
-		meshdata->setIndexType(GL_UNSIGNED_INT); // this->grass_clump_meshdata->getIndexType());
-		meshdata->vertex_spec = this->grass_clump_meshdata->vertex_spec;
-		meshdata->num_materials_referenced = this->grass_clump_meshdata->num_materials_referenced;
-
-		const size_t num_verts = grass_clump_meshdata->batched_mesh->numVerts();
-		const size_t vert_size_B = grass_clump_meshdata->batched_mesh->vertexSize();
-		const size_t src_all_verts_size_B = num_verts * vert_size_B;
-		const size_t normal_offset = sizeof(Vec3f);
-		//const size_t uv_offset = normal_offset + 4;
-
-		glare::BumpAllocation combined_vert_data(src_all_verts_size_B * temp_locations.size(), 16, bump_allocator);
-
-		const uint8*       src_vert_data  = (const uint8*)grass_clump_meshdata->batched_mesh->vertex_data.data();
-		      uint8* const dest_vert_data = (uint8*)combined_vert_data.ptr;
-
-		js::AABBox aabb_os = js::AABBox::emptyAABBox();
-		for(size_t i=0; i<temp_locations.size(); ++i)
-		{
-			for(size_t v=0; v<num_verts; ++v)
-			{
-				// Copy position, offsetting by temp_locations[i].pos
-				Vec3f vert_pos;
-				std::memcpy(&vert_pos, &src_vert_data[vert_size_B * v], sizeof(Vec3f));
-
-				Vec3f new_vert_pos = vert_pos * (temp_locations[i].scale * 0.5f) + Vec3f(temp_locations[i].pos);
-				std::memcpy(&dest_vert_data[i * src_all_verts_size_B + vert_size_B * v], &new_vert_pos, sizeof(Vec3f));
-
-				// Copy packed normal and UV
-				std::memcpy(&dest_vert_data[i * src_all_verts_size_B + vert_size_B * v + normal_offset], &src_vert_data[vert_size_B * v + normal_offset], 4 + sizeof(Vec2f));
-
-				// Copy packed normal
-				//std::memcpy(&dest_vert_data[i * src_all_verts_size_B + vert_size_B * v + normal_offset], &src_vert_data[vert_size_B * v + normal_offset], 4);
-
-				// Copy UVs
-				//std::memcpy(&dest_vert_data[i * src_all_verts_size_B + vert_size_B * v + uv_offset], &src_vert_data[vert_size_B * v + uv_offset], sizeof(Vec2f));
-
-			}
-
-			aabb_os.enlargeToHoldPoint(temp_locations[i].pos);
-		}
-
-
-		const size_t src_num_indices = grass_clump_meshdata->batched_mesh->numIndices();
-
-		glare::BumpAllocation combined_index_data(src_num_indices * temp_locations.size() * sizeof(uint32), 16, bump_allocator);
-
-		const uint16* const src_index_data  = (const uint16*)grass_clump_meshdata->batched_mesh->index_data.data();
-		      uint32* const dest_index_data = (uint32*)combined_index_data.ptr;
-
-		for(size_t i=0; i<temp_locations.size(); ++i)
-		{
-			for(size_t z=0; z<src_num_indices; ++z)
-			{
-				dest_index_data[i * src_num_indices + z] = (uint32)((size_t)src_index_data[z] + i * num_verts);
-			}
-		}
-
-		meshdata->indices_vbo_handle = opengl_engine->vert_buf_allocator->allocateIndexData(combined_index_data.ptr, combined_index_data.size);
-
-		meshdata->vbo_handle = opengl_engine->vert_buf_allocator->allocate(meshdata->vertex_spec, combined_vert_data.ptr, combined_vert_data.size);
-
-#if DO_INDIVIDUAL_VAO_ALLOC
-		meshdata->individual_vao = new VAO(meshdata->vbo_handle.vbo, meshdata->indices_vbo_handle.index_vbo, meshdata->vertex_spec);
-#endif
-
-		// Adjust batch size
-		meshdata->batches[0].num_indices = (uint32)(src_num_indices * temp_locations.size());
-
-		// Set AABB
-		/*meshdata->aabb_os = js::AABBox(
-			Vec4f(chunk_x_index       * NEAR_GRASS_CHUNK_W, chunk_y_index       * NEAR_GRASS_CHUNK_W, -1.0e10f, 1),
-			Vec4f((chunk_x_index + 1) * NEAR_GRASS_CHUNK_W, (chunk_y_index + 1) * NEAR_GRASS_CHUNK_W,  1.0e10f, 1)
-		);*/
-		meshdata->aabb_os = aabb_os;
-
-
-		GLObjectRef gl_ob = opengl_engine->allocateObject();
-		gl_ob->ob_to_world_matrix = Matrix4f::identity();// /*Matrix4f::translationMatrix(temp_locations[0].pos) **/ Matrix4f::uniformScaleMatrix(temp_locations[0].scale * 0.5f) * Matrix4f::rotationAroundXAxis(Maths::pi_2<float>());
-		gl_ob->mesh_data = meshdata;
-
-		gl_ob->materials.resize(1);
-		//gl_ob->materials[0].imposterable = true;
-		gl_ob->materials[0].albedo_linear_rgb = toLinearSRGB(Colour3f(62/255.f, 88/255.f, 22/255.f));
-		gl_ob->materials[0].roughness = 0.4f;
-		gl_ob->materials[0].fresnel_scale = 0.2f;
-
-		gl_ob->materials[0].tex_matrix = Matrix2f(1,0,0,-1);
-		gl_ob->materials[0].tex_translation = Vec2f(0, 1);
-
-		gl_ob->materials[0].imposterable = true;
-		gl_ob->materials[0].begin_fade_out_distance = 3.f;
-		gl_ob->materials[0].end_fade_out_distance = 4.f;
-
-		chunk.grass_gl_ob = gl_ob;
-	}
-}
-#endif
 
 
 std::string TerrainScattering::getDiagnostics() const
