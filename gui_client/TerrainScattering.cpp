@@ -77,14 +77,14 @@ static const int CHUNK_INFO_BINDING_POINT_INDEX = 12;
 TerrainScattering::TerrainScattering()
 {
 	large_tree_chunks.resize(LARGE_TREE_CHUNK_GRID_RES, LARGE_TREE_CHUNK_GRID_RES);
-	last_centre_x = -1000000;
-	last_centre_y = -1000000;
+	last_centre_x = 0;
+	last_centre_y = 0;
 	any_large_tree_chunk_invalidated = false;
 	num_imposter_obs_inserted = 0;
 	frame_num = 0;
 
 	tree_ob_chunks.resize(TREE_OB_CHUNK_GRID_RES, TREE_OB_CHUNK_GRID_RES);
-	last_ob_centre_i = Vec2i(-1000000);
+	last_ob_centre_i = Vec2i(0, 0);
 	any_tree_ob_chunk_invalidated = false;
 
 	for(int y=0; y<TREE_OB_CHUNK_GRID_RES; ++y)
@@ -152,9 +152,6 @@ void TerrainScattering::init(const std::string& base_dir_path, TerrainSystem* te
 	opengl_engine = opengl_engine_;
 	physics_world = physics_world_;
 	biome_manager = biome_manager_;
-
-	any_large_tree_chunk_invalidated = false;
-	any_tree_ob_chunk_invalidated = false;
 
 #if !EMSCRIPTEN // Grass scattering compute shader doesn't work in emscripten so don't bother loading grass textures for now.
 	{
@@ -314,6 +311,8 @@ void TerrainScattering::init(const std::string& base_dir_path, TerrainSystem* te
 #endif
 	}
 
+	invalidateAllChunks(); // So that all chunks are built in the first updateCampos() call.
+
 
 	/*{
 		Reference<GridScatter> scatter = new GridScatter();
@@ -449,13 +448,31 @@ void TerrainScattering::shutdown()
 
 void TerrainScattering::rebuild()
 {
-	last_centre_x = -100000;
-	last_centre_y = -100000;
+	invalidateAllChunks();
+}
 
-	last_ob_centre_i = Vec2i(-100000);
 
-	for(size_t i=0; i<grid_scatters.size(); ++i)
-		grid_scatters[i]->last_centre = Vec2i(-100000);
+// Marks all large tree chunks, tree object chunks and grid scatter chunks as invalid, so they are rebuilt in the next updateCampos() call.
+void TerrainScattering::invalidateAllChunks()
+{
+	for(size_t y=0; y<large_tree_chunks.getHeight(); ++y)
+	for(size_t x=0; x<large_tree_chunks.getWidth(); ++x)
+		large_tree_chunks.elem(x, y).valid = false;
+	any_large_tree_chunk_invalidated = true;
+
+	for(size_t y=0; y<tree_ob_chunks.getHeight(); ++y)
+	for(size_t x=0; x<tree_ob_chunks.getWidth(); ++x)
+		tree_ob_chunks.elem(x, y).valid = false;
+	any_tree_ob_chunk_invalidated = true;
+
+	for(size_t s=0; s<grid_scatters.size(); ++s)
+	{
+		GridScatter& grid_scatter = *grid_scatters[s];
+		for(size_t y=0; y<grid_scatter.chunks.getHeight(); ++y)
+		for(size_t x=0; x<grid_scatter.chunks.getWidth(); ++x)
+			grid_scatter.chunks.elem(x, y).valid = false;
+		grid_scatter.any_chunk_invalidated = true;
+	}
 }
 
 

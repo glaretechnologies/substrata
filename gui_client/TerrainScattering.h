@@ -123,7 +123,7 @@ public:
 	struct GridScatter : public RefCounted
 	{
 		GridScatter()
-		:	last_centre(-1000000, -1000000), any_chunk_invalidated(false), use_wind_vert_shader(false)
+		:	last_centre(0, 0), any_chunk_invalidated(false), use_wind_vert_shader(false)
 		{}
 
 		Array2D<GridScatterChunk> chunks;
@@ -171,6 +171,7 @@ private:
 	void startDetailMaskReadback(DetailMaskMapSection& section);
 	bool tryFinishDetailMaskReadback(DetailMaskMapSection& section);
 	void discardDetailMaskReadback(DetailMaskMapSection& section);
+	void invalidateAllChunks();
 	void invalidateLargeTreeChunks(int start_x, int start_y, int end_x, int end_y);
 	void invalidateTreeObChunksForLargeTreeChunks(int start_x, int start_y, int end_x, int end_y);
 	void invalidateTreesUsingDetailMaskSection(int section_x, int section_y);
