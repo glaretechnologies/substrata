@@ -29,6 +29,7 @@ Copyright Glare Technologies Limited 2023 -
 #include "graphics/BatchedMesh.h"
 #include "opengl/GLMeshBuilding.h"
 #include "opengl/MeshPrimitiveBuilding.h"
+#include "opengl/PBO.h"
 #include "meshoptimizer/src/meshoptimizer.h"
 #include "../dll/include/IndigoMesh.h"
 #include <tracy/Tracy.hpp>
@@ -80,9 +81,11 @@ TerrainScattering::TerrainScattering()
 	last_centre_y = -1000000;
 	any_large_tree_chunk_invalidated = false;
 	num_imposter_obs_inserted = 0;
+	frame_num = 0;
 
 	tree_ob_chunks.resize(TREE_OB_CHUNK_GRID_RES, TREE_OB_CHUNK_GRID_RES);
 	last_ob_centre_i = Vec2i(-1000000);
+	any_tree_ob_chunk_invalidated = false;
 
 	for(int y=0; y<TREE_OB_CHUNK_GRID_RES; ++y)
 	for(int x=0; x<TREE_OB_CHUNK_GRID_RES; ++x)
@@ -103,6 +106,20 @@ TerrainScattering::TerrainScattering()
 TerrainScattering::~TerrainScattering()
 {
 }
+
+
+TerrainScattering::DetailMaskMapSection::DetailMaskMapSection()
+:	gl_tex_valid(false),
+	needs_readback(false),
+	cpu_map_valid(false),
+	is_empty(false),
+	readback_fence(nullptr),
+	readback_frame_num(0)
+{}
+
+
+TerrainScattering::DetailMaskMapSection::~DetailMaskMapSection()
+{}
 
 
 // Scale factor for world-space -> heightmap UV conversion.
@@ -128,8 +145,8 @@ struct ShaderChunkInfo
 };
 
 
-void TerrainScattering::init(const std::string& base_dir_path, TerrainSystem* terrain_system_, OpenGLEngine* opengl_engine_, PhysicsWorld* physics_world_, BiomeManager* biome_manager_, const Vec3d& campos, 
-	glare::StackAllocator& bump_allocator)
+void TerrainScattering::init(const std::string& base_dir_path, TerrainSystem* terrain_system_, OpenGLEngine* opengl_engine_, PhysicsWorld* physics_world_, BiomeManager* biome_manager_, const Vec3d& campos,
+	glare::StackAllocator& bump_allocator, bool low_memory_mode)
 {
 	terrain_system = terrain_system_;
 	opengl_engine = opengl_engine_;
@@ -137,6 +154,7 @@ void TerrainScattering::init(const std::string& base_dir_path, TerrainSystem* te
 	biome_manager = biome_manager_;
 
 	any_large_tree_chunk_invalidated = false;
+	any_tree_ob_chunk_invalidated = false;
 
 #if !EMSCRIPTEN // Grass scattering compute shader doesn't work in emscripten so don't bother loading grass textures for now.
 	{
@@ -184,8 +202,16 @@ void TerrainScattering::init(const std::string& base_dir_path, TerrainSystem* te
 	for(int i=0; i<DETAIL_MASK_MAP_SECTION_RES*DETAIL_MASK_MAP_SECTION_RES; ++i)
 	{
 		detail_mask_map_sections[i].gl_tex_valid = false;
+		detail_mask_map_sections[i].needs_readback = false;
+		detail_mask_map_sections[i].cpu_map_valid = false;
+		detail_mask_map_sections[i].is_empty = false;
 		detail_mask_map_sections[i].detail_mask_map.setAsNotIndependentlyHeapAllocated();
 	}
+
+	free_readback_pbos.clear();
+	const int num_readback_pbos = low_memory_mode ? 1 : 8; // Max number of detail mask map readbacks in flight at once.  Each PBO is 256 KB.
+	for(int i=0; i<num_readback_pbos; ++i)
+		free_readback_pbos.push_back(new PBO(detail_mask_map_width_px * detail_mask_map_width_px, /*for upload=*/false));
 
 
 	//{
@@ -410,6 +436,14 @@ void TerrainScattering::shutdown()
 				opengl_engine->removeObject(chunk.imposters_gl_ob);
 		}
 	}
+
+	//-------------- Cancel any in-flight detail mask map readbacks ---------------
+	for(int i=0; i<DETAIL_MASK_MAP_SECTION_RES*DETAIL_MASK_MAP_SECTION_RES; ++i)
+	{
+		discardDetailMaskReadback(detail_mask_map_sections[i]);
+		detail_mask_map_sections[i].needs_readback = false;
+	}
+	free_readback_pbos.clear();
 }
 
 
@@ -426,46 +460,95 @@ void TerrainScattering::rebuild()
 
 
 
+// Marks large tree chunks with unwrapped chunk indices in [start_x, end_x) x [start_y, end_y) as invalid.
+void TerrainScattering::invalidateLargeTreeChunks(int start_x, int start_y, int end_x, int end_y)
+{
+	any_large_tree_chunk_invalidated = true;
+
+	const int x0 = last_centre_x        - LARGE_TREE_CHUNK_GRID_RES/2; // unwrapped grid x coordinate of lower left grid cell in square grid around camera position
+	const int y0 = last_centre_y        - LARGE_TREE_CHUNK_GRID_RES/2;
+	const int wrapped_x0 = Maths::intMod(x0, LARGE_TREE_CHUNK_GRID_RES);
+	const int wrapped_y0 = Maths::intMod(y0, LARGE_TREE_CHUNK_GRID_RES);
+
+	// Iterate over wrapped coordinates
+	LargeTreeChunk* const large_tree_chunks_data = large_tree_chunks.getData();
+	for(int j=0; j<LARGE_TREE_CHUNK_GRID_RES; ++j)
+	for(int i=0; i<LARGE_TREE_CHUNK_GRID_RES; ++i)
+	{
+		// Compute unwrapped cell indices:
+		const int x = x0 + i - wrapped_x0 + ((i >= wrapped_x0) ? 0 : LARGE_TREE_CHUNK_GRID_RES);
+		const int y = y0 + j - wrapped_y0 + ((j >= wrapped_y0) ? 0 : LARGE_TREE_CHUNK_GRID_RES);
+
+		if( x >= start_x && x < end_x && // If cell index lies in invalidated region:
+			y >= start_y && y < end_y)
+		{
+			large_tree_chunks_data[i + j * LARGE_TREE_CHUNK_GRID_RES].valid = false; // Mark as invalid
+		}
+	}
+}
+
+
+// Tree object chunks are built from the locations in the large tree chunk containing them.
+// Marks tree object chunks lying in large tree chunks with unwrapped indices in [start_x, end_x) x [start_y, end_y) as invalid.
+void TerrainScattering::invalidateTreeObChunksForLargeTreeChunks(int start_x, int start_y, int end_x, int end_y)
+{
+	// Convert to unwrapped tree object chunk indices
+	const int ratio = 1 << LOG_2_CHUNK_W_RATIO; // Number of tree object chunks along each side of a large tree chunk
+	const int ob_start_x = start_x * ratio;
+	const int ob_start_y = start_y * ratio;
+	const int ob_end_x   = end_x   * ratio; // exclusive
+	const int ob_end_y   = end_y   * ratio; // exclusive
+
+	const int x0 = last_ob_centre_i.x - TREE_OB_CHUNK_GRID_RES/2; // unwrapped grid x coordinate of lower left grid cell in square grid around camera position
+	const int y0 = last_ob_centre_i.y - TREE_OB_CHUNK_GRID_RES/2;
+	const int wrapped_x0 = Maths::intMod(x0, TREE_OB_CHUNK_GRID_RES);
+	const int wrapped_y0 = Maths::intMod(y0, TREE_OB_CHUNK_GRID_RES);
+
+	// Iterate over wrapped coordinates
+	SmallTreeObjectChunk* const tree_ob_chunks_data = tree_ob_chunks.getData();
+	for(int j=0; j<TREE_OB_CHUNK_GRID_RES; ++j)
+	for(int i=0; i<TREE_OB_CHUNK_GRID_RES; ++i)
+	{
+		// Compute unwrapped cell indices:
+		const int x = x0 + i - wrapped_x0 + ((i >= wrapped_x0) ? 0 : TREE_OB_CHUNK_GRID_RES);
+		const int y = y0 + j - wrapped_y0 + ((j >= wrapped_y0) ? 0 : TREE_OB_CHUNK_GRID_RES);
+
+		if( x >= ob_start_x && x < ob_end_x && // If cell index lies in invalidated region:
+			y >= ob_start_y && y < ob_end_y)
+		{
+			tree_ob_chunks_data[i + j * TREE_OB_CHUNK_GRID_RES].valid = false; // Mark as invalid
+			any_tree_ob_chunk_invalidated = true;
+		}
+	}
+}
+
+
 void TerrainScattering::invalidateVegetationMap(const js::AABBox& aabb_ws)
 {
 	// conPrint("TerrainScattering::invalidateVegetationMap()");
 
-	// Invalidate large tree chunks that intersect the AABB
+	// Invalidate large tree chunks that intersect the AABB, and the tree object chunks in them.
 	{
-		any_large_tree_chunk_invalidated = true;
-
 		const int start_x = Maths::floorToInt(aabb_ws.min_[0] / LARGE_TREE_CHUNK_W);
 		const int start_y = Maths::floorToInt(aabb_ws.min_[1] / LARGE_TREE_CHUNK_W);
 		const int end_x   = Maths::floorToInt(aabb_ws.max_[0] / LARGE_TREE_CHUNK_W) + 1; // exclusive
 		const int end_y   = Maths::floorToInt(aabb_ws.max_[1] / LARGE_TREE_CHUNK_W) + 1; // exclusive
-
-		const int x0 = last_centre_x        - LARGE_TREE_CHUNK_GRID_RES/2; // unwrapped grid x coordinate of lower left grid cell in square grid around camera position
-		const int y0 = last_centre_y        - LARGE_TREE_CHUNK_GRID_RES/2;
-		const int wrapped_x0 = Maths::intMod(x0, LARGE_TREE_CHUNK_GRID_RES);
-		const int wrapped_y0 = Maths::intMod(y0, LARGE_TREE_CHUNK_GRID_RES);
-
-		// Iterate over wrapped coordinates
-		LargeTreeChunk* const large_tree_chunks_data = large_tree_chunks.getData();
-		for(int j=0; j<LARGE_TREE_CHUNK_GRID_RES; ++j)
-		for(int i=0; i<LARGE_TREE_CHUNK_GRID_RES; ++i)
-		{
-			// Compute unwrapped cell indices:
-			const int x = x0 + i - wrapped_x0 + ((i >= wrapped_x0) ? 0 : LARGE_TREE_CHUNK_GRID_RES);
-			const int y = y0 + j - wrapped_y0 + ((j >= wrapped_y0) ? 0 : LARGE_TREE_CHUNK_GRID_RES);
-
-			if( x >= start_x && x < end_x && // If cell index lies in invalidated region:
-				y >= start_y && y < end_y)
-			{
-				large_tree_chunks_data[i + j * LARGE_TREE_CHUNK_GRID_RES].valid = false; // Mark as invalid
-			}
-		}
+		invalidateLargeTreeChunks(start_x, start_y, end_x, end_y);
+		invalidateTreeObChunksForLargeTreeChunks(start_x, start_y, end_x, end_y);
 	}
 
-	// TODO: invalidate this stuff in a more precise way like with large tree chunks above.
-	last_ob_centre_i = Vec2i(-100000);
-
+	// Invalidate grid scatter chunks that intersect the AABB, since they read the terrain (e.g. heightmap and mask map) over their area.
+	// Changes to the detail mask map are handled when the affected detail mask map sections are rebuilt.
 	for(size_t i=0; i<grid_scatters.size(); ++i)
-		grid_scatters[i]->last_centre = Vec2i(-100000);
+	{
+		GridScatter& grid_scatter = *grid_scatters[i];
+		invalidateGridScatterChunks(grid_scatter,
+			Maths::floorToInt(aabb_ws.min_[0] / grid_scatter.chunk_width),
+			Maths::floorToInt(aabb_ws.min_[1] / grid_scatter.chunk_width),
+			Maths::floorToInt(aabb_ws.max_[0] / grid_scatter.chunk_width) + 1, // exclusive
+			Maths::floorToInt(aabb_ws.max_[1] / grid_scatter.chunk_width) + 1  // exclusive
+		);
+	}
 
 
 	{
@@ -488,9 +571,42 @@ void TerrainScattering::invalidateVegetationMap(const js::AABBox& aabb_ws)
 void TerrainScattering::rebuildDetailMaskMapSection(int section_x, int section_y)
 {
 	// conPrint("TerrainScattering::rebuildDetailMaskMapSection: section_x: " + toString(section_x) + ", section_y: " + toString(section_y));
-	ZoneScopedN("TerrainScattering::rebuildDetailMaskMapSection"); // Tracy profiler
+	ZoneScoped; // Tracy profiler
 
 	DetailMaskMapSection& section = detail_mask_map_sections[section_x + section_y*DETAIL_MASK_MAP_SECTION_RES];
+
+	const Vec2f botleft_ws(
+		(section_x - DETAIL_MASK_MAP_SECTION_RES/2) * detail_mask_map_width_m,
+		(section_y - DETAIL_MASK_MAP_SECTION_RES/2) * detail_mask_map_width_m
+	);
+
+	// Any readback in flight is of the previous contents of the texture, so discard it.
+	discardDetailMaskReadback(section);
+
+	section.gl_tex_valid = true;
+
+	if(!opengl_engine->anyMaskMapObjectsInRegion(botleft_ws, /*world capture width=*/detail_mask_map_width_m))
+	{
+		// conPrint("rebuildDetailMaskMapSection(): Skipping region " + toString(section_x) + ", " + toString(section_y));
+
+		// The mask would be all zero, so skip rendering and reading back.
+		// Note that detail_mask_map and non_zero_mip_map keep any memory from earlier contents.
+		section.is_empty = true;
+		section.cpu_map_valid = true;
+		section.needs_readback = false;
+
+		// Free the texture.  Users fall back to default_detail_mask_tex.  Detach it from the mask map framebuffer first.
+		if(section.mask_map_gl_tex.nonNull())
+		{
+			opengl_engine->mask_map_frame_buffer->detachTexture(*section.mask_map_gl_tex, GL_COLOR_ATTACHMENT0);
+			section.mask_map_gl_tex = nullptr;
+		}
+
+		invalidateTreesUsingDetailMaskSection(section_x, section_y);
+		invalidateGridScatterChunksUsingDetailMaskSection(section_x, section_y);
+		return;
+	}
+
 	if(section.mask_map_gl_tex.isNull())
 	{
 		section.mask_map_gl_tex = new OpenGLTexture(detail_mask_map_width_px, detail_mask_map_width_px, /*opengl_engine=*/opengl_engine,
@@ -500,75 +616,194 @@ void TerrainScattering::rebuildDetailMaskMapSection(int section_x, int section_y
 		);
 	}
 
-
-	const Vec2f botleft_ws(
-		(section_x - DETAIL_MASK_MAP_SECTION_RES/2) * detail_mask_map_width_m,
-		(section_y - DETAIL_MASK_MAP_SECTION_RES/2) * detail_mask_map_width_m
-	);
-
-
-#if 1
-
 	// Do pass to render detail vegetation mask
 	opengl_engine->renderMaskMap(*section.mask_map_gl_tex, botleft_ws, /*world capture width=*/detail_mask_map_width_m);
-	section.gl_tex_valid = true;
+	section.needs_readback = true; // The readback is started in updateCampos() when a PBO is free.
+}
 
-	// Read texture back to main memory
-	Timer timer;
-	if(temp_detail_mask_map.isNull())
-		temp_detail_mask_map = new ImageMapUInt8(detail_mask_map_width_px, detail_mask_map_width_px, 1);
-#if defined(EMSCRIPTEN)
-	// glGetTexImage isn't supported in WebGL, so use glReadPixels (which reads from the frame buffer) instead.
 
+// Large tree chunks sample the CPU-side detail mask map of the section containing the chunk centre (see buildVegLocationInfo()), so mark those chunks,
+// and the tree object chunks in them, for rebuilding.
+void TerrainScattering::invalidateTreesUsingDetailMaskSection(int section_x, int section_y)
+{
+	const float section_botleft_x = (section_x - DETAIL_MASK_MAP_SECTION_RES/2) * detail_mask_map_width_m;
+	const float section_botleft_y = (section_y - DETAIL_MASK_MAP_SECTION_RES/2) * detail_mask_map_width_m;
+	const int start_x = (int)std::ceil(section_botleft_x / LARGE_TREE_CHUNK_W - 0.5f);
+	const int start_y = (int)std::ceil(section_botleft_y / LARGE_TREE_CHUNK_W - 0.5f);
+	const int end_x   = (int)std::ceil((section_botleft_x + detail_mask_map_width_m) / LARGE_TREE_CHUNK_W - 0.5f); // exclusive
+	const int end_y   = (int)std::ceil((section_botleft_y + detail_mask_map_width_m) / LARGE_TREE_CHUNK_W - 0.5f); // exclusive
+	invalidateLargeTreeChunks(start_x, start_y, end_x, end_y);
+	invalidateTreeObChunksForLargeTreeChunks(start_x, start_y, end_x, end_y);
+}
+
+
+// Grid scatter chunks are culled using the non_zero_mip_map of the section containing the chunk centre (see updateGridScatterChunkWithComputeShader()),
+// so mark those chunks for rebuilding.
+void TerrainScattering::invalidateGridScatterChunksUsingDetailMaskSection(int section_x, int section_y)
+{
+	const float section_botleft_x = (section_x - DETAIL_MASK_MAP_SECTION_RES/2) * detail_mask_map_width_m;
+	const float section_botleft_y = (section_y - DETAIL_MASK_MAP_SECTION_RES/2) * detail_mask_map_width_m;
+
+	for(size_t s=0; s<grid_scatters.size(); ++s)
+	{
+		GridScatter& grid_scatter = *grid_scatters[s];
+
+		// Unwrapped indices of chunks with centres in the section
+		invalidateGridScatterChunks(grid_scatter,
+			(int)std::ceil(section_botleft_x / grid_scatter.chunk_width - 0.5f),
+			(int)std::ceil(section_botleft_y / grid_scatter.chunk_width - 0.5f),
+			(int)std::ceil((section_botleft_x + detail_mask_map_width_m) / grid_scatter.chunk_width - 0.5f), // exclusive
+			(int)std::ceil((section_botleft_y + detail_mask_map_width_m) / grid_scatter.chunk_width - 0.5f)  // exclusive
+		);
+	}
+}
+
+
+// Marks chunks with unwrapped chunk indices in [start_x, end_x) x [start_y, end_y) as invalid.
+void TerrainScattering::invalidateGridScatterChunks(GridScatter& grid_scatter, int start_x, int start_y, int end_x, int end_y)
+{
+	const int x0 = grid_scatter.last_centre.x - grid_scatter.grid_res/2; // unwrapped grid x coordinate of lower left grid cell in square grid around camera position
+	const int y0 = grid_scatter.last_centre.y - grid_scatter.grid_res/2;
+	const int wrapped_x0 = Maths::intMod(x0, grid_scatter.grid_res);
+	const int wrapped_y0 = Maths::intMod(y0, grid_scatter.grid_res);
+
+	// Iterate over wrapped coordinates
+	GridScatterChunk* const grid_scatter_chunks_data = grid_scatter.chunks.getData();
+	for(int j=0; j<grid_scatter.grid_res; ++j)
+	for(int i=0; i<grid_scatter.grid_res; ++i)
+	{
+		// Compute unwrapped cell indices:
+		const int x = x0 + i - wrapped_x0 + ((i >= wrapped_x0) ? 0 : grid_scatter.grid_res);
+		const int y = y0 + j - wrapped_y0 + ((j >= wrapped_y0) ? 0 : grid_scatter.grid_res);
+
+		if( x >= start_x && x < end_x && // If cell index lies in invalidated region:
+			y >= start_y && y < end_y)
+		{
+			grid_scatter_chunks_data[i + j * grid_scatter.grid_res].valid = false; // Mark as invalid
+			grid_scatter.any_chunk_invalidated = true;
+		}
+	}
+}
+
+
+// Starts an asynchronous read of section.mask_map_gl_tex into a PBO from free_readback_pbos.
+void TerrainScattering::startDetailMaskReadback(DetailMaskMapSection& section)
+{
+	ZoneScoped; // Tracy profiler
+
+	assert(section.needs_readback && section.readback_pbo.isNull() && section.mask_map_gl_tex.nonNull() && !free_readback_pbos.empty());
+
+	Reference<PBO> pbo = free_readback_pbos.back();
+	free_readback_pbos.pop_back();
+
+	// glGetTexImage isn't supported in WebGL, so read from the mask map framebuffer with glReadPixels instead.
+	// Other sections may have been rendered since this one, so re-attach this section's texture.
+	opengl_engine->mask_map_frame_buffer->attachTexture(*section.mask_map_gl_tex, GL_COLOR_ATTACHMENT0);
 	opengl_engine->mask_map_frame_buffer->bindForReading();
-	glReadPixels(0, 0, detail_mask_map_width_px, detail_mask_map_width_px, GL_RED, GL_UNSIGNED_BYTE, temp_detail_mask_map->getData());
+
+	pbo->bind();
+	glReadPixels(0, 0, (GLsizei)detail_mask_map_width_px, (GLsizei)detail_mask_map_width_px, GL_RED, GL_UNSIGNED_BYTE, /*offset into PBO=*/nullptr);
+	pbo->unbind();
+
 	glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
 
+	section.readback_fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, /*flags=*/0);
+	section.readback_pbo = pbo;
+	section.readback_frame_num = frame_num;
+	section.needs_readback = false;
+
+#if defined(EMSCRIPTEN)
 	// For the web, since we can't use compute shaders, we don't need the GPU-side mask map, which is just used for the grass scatter compute shader.
-	// Delete mask_map_gl_tex, detatch it from mask map framebuffer first.
+	// Delete mask_map_gl_tex, detatch it from mask map framebuffer first.  The readback above has already been issued so isn't affected.
 	opengl_engine->mask_map_frame_buffer->detachTexture(*section.mask_map_gl_tex, GL_COLOR_ATTACHMENT0);
-	section.mask_map_gl_tex = nullptr; 
-#else
-	section.mask_map_gl_tex->readBackTexture(/*mipmap level=*/0, ArrayRef<uint8>(temp_detail_mask_map->getData(), temp_detail_mask_map->getDataSize()));
+	section.mask_map_gl_tex = nullptr;
 #endif
-	//conPrint("\nTerrain scattering: reading back texture took " + timer.elapsedStringMSWIthNSigFigs(4) + "");
+}
 
-	// Convert temp_detail_mask_map (8-bit) to section.detail_mask_map (1-bit)
+
+// If the readback for the section has completed, updates section.detail_mask_map and section.non_zero_mip_map from it, returns the PBO to the pool, and returns true.
+// Otherwise returns false.
+bool TerrainScattering::tryFinishDetailMaskReadback(DetailMaskMapSection& section)
+{
+	assert(section.readback_pbo.nonNull() && section.readback_fence);
+
+	// Don't call glClientWaitSync on the fence unless a frame has elapsed, otherwise it may block.  See AsyncGeometryUploader.
+	if(section.readback_frame_num + 1 >= frame_num)
+		return false;
+
+	const GLenum wait_ret = glClientWaitSync(section.readback_fence, /*wait flags=*/0, /*timeout=*/0);
+	if(wait_ret == GL_WAIT_FAILED)
 	{
-		//Timer timer2;
-		section.detail_mask_map.resizeNoCopy(detail_mask_map_width_px, detail_mask_map_width_px);
+		assert(0);
+		discardDetailMaskReadback(section);
+		section.gl_tex_valid = false; // Re-render and read back again.  (On the web mask_map_gl_tex has been deleted, so just reading back again isn't possible)
+		return false;
+	}
+	if(!(wait_ret == GL_ALREADY_SIGNALED || wait_ret == GL_CONDITION_SATISFIED))
+		return false;
 
-		const uint8* const src_data = temp_detail_mask_map->getData();
-		static_assert(detail_mask_map_width_px % 32 == 0);
-		for(size_t i=0; i<detail_mask_map_width_px*detail_mask_map_width_px/32; ++i)
-		{
-			uint32 v = 0;
-			for(int z=0; z<32; ++z)
-				v |= ((uint32)src_data[i * 32 + z] >> 7) << z; // Extract most-significant bit of the uint8 value by shifting right by 7, then OR it into the correct place in v.
-			section.detail_mask_map.data.v[i] = v;
-		}
-		//conPrint("Conversion of temp_detail_mask_map to section.detail_mask_map (1-bit) took " + timer2.elapsedStringMSWIthNSigFigs());
+	ZoneScopedN("finish detail mask readback"); // Tracy profiler
+
+	glDeleteSync(section.readback_fence);
+	section.readback_fence = nullptr;
+
+	const size_t num_px = detail_mask_map_width_px * detail_mask_map_width_px;
+
+	const uint8* src_data;
+	if(PBO::isMapForReadingSupported())
+	{
+		src_data = (const uint8*)section.readback_pbo->mapForReading();
+		runtimeCheck(src_data != nullptr);
+	}
+	else
+	{
+		if(temp_detail_mask_map.isNull())
+			temp_detail_mask_map = new ImageMapUInt8(detail_mask_map_width_px, detail_mask_map_width_px, 1);
+		section.readback_pbo->readData(/*offset=*/0, temp_detail_mask_map->getData(), num_px);
+		src_data = temp_detail_mask_map->getData();
 	}
 
-
-#else
-	//if(section.detail_mask_map)
+	// Convert the 8-bit data to section.detail_mask_map (1-bit)
+	section.detail_mask_map.resizeNoCopy(detail_mask_map_width_px, detail_mask_map_width_px);
+	static_assert(detail_mask_map_width_px % 32 == 0);
+	for(size_t i=0; i<num_px/32; ++i)
 	{
-		section.detail_mask_map.resizeNoCopy(detail_mask_map_width_px, detail_mask_map_width_px);
-		section.detail_mask_map.zero();
-		//section.detail_mask_map = new ImageMapUInt1(detail_mask_map_width_px, detail_mask_map_width_px, 3); // GL_RGB
-		//section.detail_mask_map->zero();
+		uint32 v = 0;
+		for(int z=0; z<32; ++z)
+			v |= ((uint32)src_data[i * 32 + z] >> 7) << z; // Extract most-significant bit of the uint8 value by shifting right by 7, then OR it into the correct place in v.
+		section.detail_mask_map.data.v[i] = v;
 	}
-	section.gl_tex_valid = true;
-#endif
 
+	if(PBO::isMapForReadingSupported())
+		section.readback_pbo->unmap();
+
+	free_readback_pbos.push_back(section.readback_pbo);
+	section.readback_pbo = nullptr;
 
 	// Build non-zero mipmap
-	//timer.reset();
 	section.non_zero_mip_map.build(section.detail_mask_map, /*channel=*/0);
-	//conPrint("non_zero_mip_map.build " + timer.elapsedStringMSWIthNSigFigs(4) + "\n");
 
-	//PNGDecoder::write(*section.detail_mask_map, "detail_mask_map_" + toString(section_x) + "_" + toString(section_y) + ".png");
+	section.cpu_map_valid = true;
+	section.is_empty = false;
+
+	//PNGDecoder::write(*section.detail_mask_map, "detail_mask_map.png");
+	return true;
+}
+
+
+// Cancels any readback in flight for the section, returning its PBO to the pool.
+void TerrainScattering::discardDetailMaskReadback(DetailMaskMapSection& section)
+{
+	if(section.readback_fence)
+	{
+		glDeleteSync(section.readback_fence);
+		section.readback_fence = nullptr;
+	}
+	if(section.readback_pbo.nonNull())
+	{
+		free_readback_pbos.push_back(section.readback_pbo);
+		section.readback_pbo = nullptr;
+	}
 }
 
 
@@ -633,12 +868,33 @@ static Colour3f treeColourFactor(const Vec4f& tree_pos)
 */
 void TerrainScattering::updateCampos(const Vec3d& campos, glare::StackAllocator& bump_allocator)
 {
-	// Build detail mask maps for any invalid sections.
+	frame_num++;
+
+	// Process any completed detail mask map readbacks.
+	for(int y=0; y<DETAIL_MASK_MAP_SECTION_RES; ++y)
+	for(int x=0; x<DETAIL_MASK_MAP_SECTION_RES; ++x)
+	{
+		DetailMaskMapSection& section = detail_mask_map_sections[x + y*DETAIL_MASK_MAP_SECTION_RES];
+		if(section.readback_pbo.nonNull() && tryFinishDetailMaskReadback(section))
+		{
+			invalidateTreesUsingDetailMaskSection(x, y);
+			invalidateGridScatterChunksUsingDetailMaskSection(x, y);
+		}
+	}
+
+	// Render detail mask maps for any invalid sections.
 	for(int y=0; y<DETAIL_MASK_MAP_SECTION_RES; ++y)
 	for(int x=0; x<DETAIL_MASK_MAP_SECTION_RES; ++x)
 	{
 		if(!detail_mask_map_sections[x + y*DETAIL_MASK_MAP_SECTION_RES].gl_tex_valid)
 			rebuildDetailMaskMapSection(x, y);
+	}
+
+	// Start readbacks for rendered sections, while there are free PBOs.
+	for(int i=0; (i<DETAIL_MASK_MAP_SECTION_RES*DETAIL_MASK_MAP_SECTION_RES) && !free_readback_pbos.empty(); ++i)
+	{
+		if(detail_mask_map_sections[i].needs_readback)
+			startDetailMaskReadback(detail_mask_map_sections[i]);
 	}
 
 
@@ -647,7 +903,7 @@ void TerrainScattering::updateCampos(const Vec3d& campos, glare::StackAllocator&
 	const int large_chunk_centre_y = Maths::floorToInt(campos.y / LARGE_TREE_CHUNK_W);
 	
 	// Update tree info and imposters
-	if(large_chunk_centre_x != last_centre_x || large_chunk_centre_y != last_centre_y || any_large_tree_chunk_invalidated)
+	if((large_chunk_centre_x != last_centre_x) || (large_chunk_centre_y != last_centre_y) || any_large_tree_chunk_invalidated)
 	{
 		Timer timer;
 		[[maybe_unused]] int num_chunks_updated = 0;
@@ -725,7 +981,7 @@ void TerrainScattering::updateCampos(const Vec3d& campos, glare::StackAllocator&
 		Maths::floorToInt(campos.x / TREE_OB_CHUNK_W),
 		Maths::floorToInt(campos.y / TREE_OB_CHUNK_W));
 
-	if(centre_i != last_ob_centre_i)
+	if((centre_i != last_ob_centre_i )|| any_tree_ob_chunk_invalidated)
 	{
 		PCG32 rng(1);
 
@@ -751,12 +1007,13 @@ void TerrainScattering::updateCampos(const Vec3d& campos, glare::StackAllocator&
 			const int old_x = old_x0 + i - old_wrapped_x0 + ((i >= old_wrapped_x0) ? 0 : TREE_OB_CHUNK_GRID_RES);
 			const int old_y = old_y0 + j - old_wrapped_y0 + ((j >= old_wrapped_y0) ? 0 : TREE_OB_CHUNK_GRID_RES);
 
-			if( old_x < x0 || old_x >= x0 + TREE_OB_CHUNK_GRID_RES || 
-				old_y < y0 || old_y >= y0 + TREE_OB_CHUNK_GRID_RES)
-			{
-				// This chunk is out of range of new camera.
+			SmallTreeObjectChunk& chunk = tree_ob_chunks_data[i + j * TREE_OB_CHUNK_GRID_RES];
 
-				SmallTreeObjectChunk& chunk = tree_ob_chunks_data[i + j * TREE_OB_CHUNK_GRID_RES];
+			if( old_x < x0 || old_x >= x0 + TREE_OB_CHUNK_GRID_RES ||
+				old_y < y0 || old_y >= y0 + TREE_OB_CHUNK_GRID_RES ||
+				!chunk.valid)
+			{
+				// This chunk is out of range of new camera, or has been invalidated
 
 				//------------------- Unload objects in this cell, if any: -------------------
 				for(size_t z=0; z<chunk.gl_obs.size(); ++z)
@@ -819,10 +1076,13 @@ void TerrainScattering::updateCampos(const Vec3d& campos, glare::StackAllocator&
 						chunk.physics_obs.push_back(physics_ob);
 					}
 				}
+
+				chunk.valid = true;
 			}
 		}
 
 		last_ob_centre_i = centre_i;
+		any_tree_ob_chunk_invalidated = false;
 		//conPrint("Updating tree ob chunks took " + timer.elapsedString());
 	}
 #endif
@@ -967,7 +1227,7 @@ void TerrainScattering::updateCamposForGridScatter(const Vec3d& campos, glare::S
 		Maths::floorToInt(campos.y / grid_scatter.chunk_width)
 	);
 
-	if(centre != grid_scatter.last_centre)
+	if((centre != grid_scatter.last_centre) || grid_scatter.any_chunk_invalidated)
 	{
 		const int x0     = centre.x                   - grid_scatter.grid_res/2; // unwrapped grid x coordinate of lower left grid cell in square grid around new camera position
 		const int y0     = centre.y                   - grid_scatter.grid_res/2;
@@ -991,11 +1251,13 @@ void TerrainScattering::updateCamposForGridScatter(const Vec3d& campos, glare::S
 			const int old_x = old_x0 + i - old_wrapped_x0 + ((i >= old_wrapped_x0) ? 0 : grid_scatter.grid_res);
 			const int old_y = old_y0 + j - old_wrapped_y0 + ((j >= old_wrapped_y0) ? 0 : grid_scatter.grid_res);
 
-			if( old_x < x0 || old_x >= x0 + grid_scatter.grid_res || 
-				old_y < y0 || old_y >= y0 + grid_scatter.grid_res)
+			GridScatterChunk& chunk = grid_scatter_chunks_data[i + j * grid_scatter.grid_res];
+
+			if( old_x < x0 || old_x >= x0 + grid_scatter.grid_res ||
+				old_y < y0 || old_y >= y0 + grid_scatter.grid_res ||
+				!chunk.valid)
 			{
-				// This chunk is out of range of new camera.
-				GridScatterChunk& chunk = grid_scatter_chunks_data[i + j * grid_scatter.grid_res];
+				// This chunk is out of range of new camera, or has been invalidated.
 
 				// Get unwrapped coords
 				const int x = x0 + i - wrapped_x0 + ((i >= wrapped_x0) ? 0 : grid_scatter.grid_res);
@@ -1011,10 +1273,12 @@ void TerrainScattering::updateCamposForGridScatter(const Vec3d& campos, glare::S
 				}
 
 				updateGridScatterChunkWithComputeShader(x, y, grid_scatter, chunk);
+				chunk.valid = true;
 			}
 		}
 
 		grid_scatter.last_centre = centre;
+		grid_scatter.any_chunk_invalidated = false;
 		//conPrint("Updating tree ob chunks took " + timer.elapsedString());
 	}
 }
@@ -1180,7 +1444,10 @@ void TerrainScattering::buildVegLocationInfo(int chunk_x_index, int chunk_y_inde
 		if( detail_mask_section_x >= 0 && detail_mask_section_x < DETAIL_MASK_MAP_SECTION_RES &&
 			detail_mask_section_y >= 0 && detail_mask_section_y < DETAIL_MASK_MAP_SECTION_RES)
 		{
-			detail_mask_map = &detail_mask_map_sections[detail_mask_section_x + detail_mask_section_y*DETAIL_MASK_MAP_SECTION_RES].detail_mask_map;
+			// If the section's map is stale or hasn't been read back yet, the chunk is rebuilt when the readback completes.
+			const DetailMaskMapSection& detail_section = detail_mask_map_sections[detail_mask_section_x + detail_mask_section_y*DETAIL_MASK_MAP_SECTION_RES];
+			if(detail_section.cpu_map_valid && !detail_section.is_empty)
+				detail_mask_map = &detail_section.detail_mask_map;
 		}
 	}
 
@@ -1807,7 +2074,9 @@ void TerrainScattering::updateGridScatterChunkWithComputeShader(int chunk_x_inde
 
 				const float region_nw = grid_scatter.chunk_width / detail_mask_map_width_m;
 
-				const bool detail_mask_map_nonzero = detail_section.non_zero_mip_map.isRegionNonZero(region_nx, region_ny, region_nw, region_nw);
+				// non_zero_mip_map may lag behind mask_map_gl_tex while a readback is pending.  The chunk is rebuilt when the readback completes.
+				const bool detail_mask_map_nonzero = detail_section.cpu_map_valid && !detail_section.is_empty &&
+					detail_section.non_zero_mip_map.isRegionNonZero(region_nx, region_ny, region_nw, region_nw);
 				if(detail_mask_map_nonzero)
 					max_vegetation_val = 1;
 			}

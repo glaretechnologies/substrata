@@ -227,7 +227,7 @@ static IndexBufAllocationHandle createIndexBufferForChunkWithRes(OpenGLEngine* o
 
 
 void TerrainSystem::init(const TerrainPathSpec& spec_, const std::string& base_dir_path, OpenGLEngine* opengl_engine_, PhysicsWorld* physics_world_, BiomeManager* biome_manager_, const Vec3d& campos, glare::TaskManager* task_manager_, 
-	glare::StackAllocator& bump_allocator, ThreadSafeQueue<Reference<ThreadMessage> >* out_msg_queue_)
+	glare::StackAllocator& bump_allocator, ThreadSafeQueue<Reference<ThreadMessage> >* out_msg_queue_, bool low_memory_mode)
 {
 	spec = spec_;
 	opengl_engine = opengl_engine_;
@@ -434,7 +434,7 @@ void TerrainSystem::init(const TerrainPathSpec& spec_, const std::string& base_d
 	//testTerrainSystem(*this); // TEMP
 
 
-	terrain_scattering.init(base_dir_path, this, opengl_engine_, physics_world, biome_manager_, campos, bump_allocator);
+	terrain_scattering.init(base_dir_path, this, opengl_engine_, physics_world, biome_manager_, campos, bump_allocator, low_memory_mode);
 
 	opengl_engine_->getCurrentScene()->terrain_z_query_handler = this;
 }
