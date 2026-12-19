@@ -446,6 +446,14 @@ void GUIClient::postConnectInitialise()
 	catch(glare::Exception& e)
 	{
 		conPrint("WARNING: failed to load resources database: " + e.what());
+		conPrint("Recreating resources database...");
+
+		// Close and recreate ResourceManager, as any partially loaded resources will have invalid database_keys etc.
+		resource_manager = nullptr; // Close any open database files.
+
+		resource_manager = new ResourceManager(resources_dir, new_resources_db_path);
+		resource_manager->createNewDatabase();
+		// Let exceptions thrown from createNewDatabase() propagate down the call stack so an error dialog is shown.
 	}
 
 #if !defined(EMSCRIPTEN)
