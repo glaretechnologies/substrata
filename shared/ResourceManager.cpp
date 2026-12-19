@@ -7,21 +7,23 @@ Generated at 2016-01-12 12:22:34 +1300
 #include "ResourceManager.h"
 
 
-#include <ConPrint.h>
-#include <StringUtils.h>
-#include <FileUtils.h>
-#include <Exception.h>
-#include <FileChecksum.h>
-#include <Lock.h>
-#include <Timer.h>
-#include <FileInStream.h>
-#include <FileOutStream.h>
-#include <IncludeXXHash.h>
+#include <utils/ConPrint.h>
+#include <utils/StringUtils.h>
+#include <utils/FileUtils.h>
+#include <utils/Exception.h>
+#include <utils/FileChecksum.h>
+#include <utils/Lock.h>
+#include <utils/Timer.h>
+#include <utils/FileInStream.h>
+#include <utils/FileOutStream.h>
+#include <utils/BufferOutStream.h>
+#include <utils/BufferViewInStream.h>
+#include <utils/IncludeXXHash.h>
 #include <tracy/Tracy.hpp>
 
 
 ResourceManager::ResourceManager(const std::string& base_resource_dir_, const std::string& resources_db_path_)
-:	base_resource_dir(base_resource_dir_), resources_db_path(resources_db_path_), changed(0)
+:	base_resource_dir(base_resource_dir_), resources_db_path(resources_db_path_)
 {
 }
 
@@ -131,6 +133,7 @@ const std::string ResourceManager::getLocalAbsPathForResource(const Resource& re
 
 ResourceRef ResourceManager::getOrCreateResourceForURL(const URLString& URL) // Threadsafe
 {
+	ZoneScoped; // Tracy profiler
 	Lock lock(mutex);
 
 	auto res = resource_for_url.find(URL);
@@ -150,7 +153,9 @@ ResourceRef ResourceManager::getOrCreateResourceForURL(const URLString& URL) // 
 			/*external_resource=*/false
 		);
 		resource_for_url[URL_copy] = resource;
-		this->changed = 1;
+#if GUI_CLIENT
+		this->db_dirty_resources.insert(resource);
+#endif
 		return resource;
 	}
 	else
@@ -189,12 +194,14 @@ void ResourceManager::copyLocalFileToResourceDir(const std::string& local_path, 
 		// Do copy without holding lock
 		FileUtils::copyFile(local_path, dest_path);
 
-		// Now mark resource as present and set changed flag.
+		// Now mark resource as present and add to db_dirty_resources.
 		{
 			Lock lock(mutex);
 			ResourceRef resource = getOrCreateResourceForURL(URL);
 			resource->setState(Resource::State_Present);
-			this->changed = 1;
+#if GUI_CLIENT
+			this->db_dirty_resources.insert(resource);
+#endif
 		}
 	}
 }
@@ -220,8 +227,9 @@ void ResourceManager::setResourceAsLocallyPresentForURL(const URLString& URL) //
 		Lock lock(mutex);
 		ResourceRef res = getOrCreateResourceForURL(URL);
 		res->setState(Resource::State_Present);
-
-		this->changed = 1;
+#if GUI_CLIENT
+		this->db_dirty_resources.insert(res);
+#endif
 	}
 	catch(FileUtils::FileUtilsExcep& e)
 	{
@@ -294,14 +302,21 @@ void ResourceManager::addResource(const ResourceRef& res)
 
 	resource_for_url[res->URL] = res;
 
-	if(!res->external_resource) // External resources aren't saved to disk, so we don't need to set the changed flag to write resources to disk.
-		this->changed = 1;
+	if(!res->external_resource) // External resources aren't saved to disk, so we don't need to write them to the disk DB.
+	{
+#if GUI_CLIENT
+		this->db_dirty_resources.insert(res);
+#endif
+	}
 }
 
 
-void ResourceManager::markAsChanged() // Thread-safe
-{
-	this->changed = 1;
+void ResourceManager::addResourceToDBDirtySet(const ResourceRef resource) 
+{ 
+#if GUI_CLIENT
+	Lock lock(mutex);
+	db_dirty_resources.insert(resource);
+#endif
 }
 
 
@@ -368,6 +383,9 @@ std::string ResourceManager::getDiagnostics() const
 }
 
 
+#if GUI_CLIENT
+
+
 static const uint32 RESOURCE_MANAGER_MAGIC_NUMBER = 587732371;
 static const uint32 RESOURCE_MANAGER_SERIALISATION_VERSION = 2;
 static const uint32 RESOURCE_CHUNK = 103;
@@ -375,6 +393,8 @@ static const uint32 EOS_CHUNK = 1000;
 /*
 Version history:
 2: Serialising resource state
+
+Note: moved to new database format ~19/dec/2026.
 */
 
 void ResourceManager::loadFromDisk(bool force_check_if_resources_exist_on_disk)
@@ -382,131 +402,218 @@ void ResourceManager::loadFromDisk(bool force_check_if_resources_exist_on_disk)
 	ZoneScoped; // Tracy profiler
 	conPrint("Reading resource info from '" + resources_db_path + "'...");
 
+	Lock database_lock(database_mutex); // We will always lock database_mutex before the resource manager mutex, to avoid deadlocks.
 	Lock lock(mutex);
 
 	Timer timer;
 
-	FileInStream stream(resources_db_path);
-
-	// Read magic number
-	const uint32 m = stream.readUInt32();
-	if(m != RESOURCE_MANAGER_MAGIC_NUMBER)
-		throw glare::Exception("Invalid magic number " + toString(m) + ", expected " + toString(RESOURCE_MANAGER_MAGIC_NUMBER) + ".");
-
-	// Read version
-	const uint32 version = stream.readUInt32();
-	if(version > RESOURCE_MANAGER_SERIALISATION_VERSION)
-		throw glare::Exception("Unknown version " + toString(version) + ", expected " + toString(RESOURCE_MANAGER_SERIALISATION_VERSION) + ".");
-	
-	// From version 2, we save the resource state with the resources, so we don't have to recompute it when loading the resources.
-	const bool check_resources_present_on_disk = (version == 1) || force_check_if_resources_exist_on_disk;
-
+	bool check_resources_present_on_disk = force_check_if_resources_exist_on_disk;
 	size_t num_resources_present = 0;
-	while(1)
+
+	// Load resources from new database
+	database.startReadingFromDisk(resources_db_path);
+	for(auto it = database.getRecordMap().begin(); it != database.getRecordMap().end(); ++it)
 	{
-		const uint32 chunk = stream.readUInt32();
-		if(chunk == RESOURCE_CHUNK)
+		const DatabaseKey database_key     = it->first;
+		const Database::RecordInfo& record = it->second;
+		if(record.isRecordValid())
 		{
-			// Deserialise resource
-			ResourceRef resource = new Resource();
-			readFromStream(stream, *resource); // NOTE: for old resource versions (< 4), will convert absolute local paths to relative local paths.
-
-			// conPrint("Loaded resource:\n  URL: '" + resource->URL + "'\n  local_path: '" + resource->getLocalPath() + "'\n  owner_id: " + resource->owner_id.toString());
-
-			resource_for_url[resource->URL] = resource;
-
-			//TEMP:
-			//if(resource->getLocalPath().size() >= 260)
-			//	resource->setLocalPath(this->computeLocalPathFromURLHash(resource->URL, ::getExtension(resource->getLocalPath())));
-
-			const Resource::State prev_resource_state = resource->getState();
-
-			if(check_resources_present_on_disk)
+			BufferViewInStream stream(ArrayRef<uint8>(database.getInitialRecordData(record), record.len));
+			const uint32 chunk = stream.readUInt32();
+			if(chunk == RESOURCE_CHUNK)
 			{
-				if(FileUtils::fileExists(resource->getLocalAbsPath(this->base_resource_dir)))
+				// Deserialise resource
+				ResourceRef resource = new Resource();
+				readFromStream(stream, *resource);
+					
+				resource->database_key = database_key;
+
+				resource_for_url[resource->URL] = resource;
+
+				const Resource::State prev_resource_state = resource->getState();
+
+				if(check_resources_present_on_disk)
 				{
-					resource->setState(Resource::State_Present);
-					num_resources_present++;
-				}
-				else
-				{
-					resource->setState(Resource::State_NotPresent);
-				}
-			}
-			else
-			{
-				if(resource->getState() == Resource::State_Present)
-				{
-					num_resources_present++;
+					// Only consider the resource present if it was fully downloaded (prev state was Present), as otherwise the file on disk may be incomplete.
+					if((prev_resource_state == Resource::State_Present) && FileUtils::fileExists(resource->getLocalAbsPath(this->base_resource_dir)))
+						resource->setState(Resource::State_Present);
+					else
+						resource->setState(Resource::State_NotPresent);
 				}
 				else if(resource->getState() == Resource::State_Transferring)
 				{
-					// Any resources that were transferring when the resources database was last saved, may not have been completely downloaded.
+					// Any resources that were transferring when the resource was last saved, may not have been completely downloaded.
 					// Mark them as NotPresent so they will be re-downloaded.
 					resource->setState(Resource::State_NotPresent);
 				}
-			}
 
-			if(resource->getState() != prev_resource_state) // Set changed flag for DB if we changed a resource state, so the DB gets saved to disk.
-				this->changed = 1;
-		}
-		else if(chunk == EOS_CHUNK)
-		{
-			break;
-		}
-		else
-		{
-			throw glare::Exception("Unknown chunk type '" + toString(chunk) + "'");
+				if(resource->getState() == Resource::State_Present)
+					num_resources_present++;
+
+				if(resource->getState() != prev_resource_state) // Add to DB-dirty set if we changed a resource state, so the resource gets saved to disk.
+					this->db_dirty_resources.insert(resource);
+			}
+			else
+			{
+				throw glare::Exception("Unknown chunk type '" + toString(chunk) + "'");
+			}
 		}
 	}
+	database.finishReadingFromDisk();
+
 
 	conPrint("Loaded info on " + toString(resource_for_url.size()) + " resource(s). (check_resources_present_on_disk: " + boolToString(check_resources_present_on_disk) + ", " + 
-		toString(num_resources_present) + " present on disk, changed: " + boolToString(changed) + ")  Elapsed: " + timer.elapsedStringNSigFigs(3) + "");
+		toString(num_resources_present) + " present on disk, db_dirty_resources.size(): " + toString(db_dirty_resources.size()) + ")  Elapsed: " + timer.elapsedStringNSigFigs(3) + "");
 }
 
 
-void ResourceManager::saveToDisk()
+void ResourceManager::migrateFromOldDatabase(const std::string& old_resources_db_path, bool force_check_if_resources_exist_on_disk)
 {
-	//conPrint("Saving resources to disk...");
-	Timer timer;
-
+	ZoneScoped; // Tracy profiler
+	Lock database_lock(database_mutex); // We will always lock database_mutex before the resource manager mutex, to avoid deadlocks.
 	Lock lock(mutex);
 
-	try
 	{
-		const std::string temp_path = resources_db_path + "_temp";
+		FileInStream stream(old_resources_db_path);
 
+		// Read magic number
+		const uint32 m = stream.readUInt32();
+		if(m != RESOURCE_MANAGER_MAGIC_NUMBER)
+			throw glare::Exception("Invalid magic number " + toString(m) + ", expected " + toString(RESOURCE_MANAGER_MAGIC_NUMBER) + ".");
+
+		// Read version
+		const uint32 version = stream.readUInt32();
+		if(version > RESOURCE_MANAGER_SERIALISATION_VERSION)
+			throw glare::Exception("Unknown version " + toString(version) + ", expected " + toString(RESOURCE_MANAGER_SERIALISATION_VERSION) + ".");
+
+		// From version 2, we save the resource state with the resources, so we don't have to recompute it when loading the resources.
+		const bool check_resources_present_on_disk = (version == 1) || force_check_if_resources_exist_on_disk;
+
+		while(1)
 		{
-			FileOutStream stream(temp_path);
-
-			// Write magic number
-			stream.writeUInt32(RESOURCE_MANAGER_MAGIC_NUMBER);
-
-			// Write version
-			stream.writeUInt32(RESOURCE_MANAGER_SERIALISATION_VERSION);
-
-			// Write resource objects
+			const uint32 chunk = stream.readUInt32();
+			if(chunk == RESOURCE_CHUNK)
 			{
-				for(auto i=resource_for_url.begin(); i != resource_for_url.end(); ++i)
+				// Deserialise resource
+				ResourceRef resource = new Resource();
+				readFromStream(stream, *resource); // NOTE: for old resource versions (< 4), will convert absolute local paths to relative local paths.
+
+				// conPrint("Loaded resource:\n  URL: '" + resource->URL + "'\n  local_path: '" + resource->getLocalPath() + "'\n  owner_id: " + resource->owner_id.toString());
+
+				resource_for_url[resource->URL] = resource;
+
+				if(check_resources_present_on_disk)
 				{
-					const Resource* resource = i->second.ptr();
-					if(!resource->external_resource) // Don't save external resources to disk.
+					if(FileUtils::fileExists(resource->getLocalAbsPath(this->base_resource_dir)))
+						resource->setState(Resource::State_Present);
+					else
+						resource->setState(Resource::State_NotPresent);
+				}
+				else
+				{
+					if(resource->getState() == Resource::State_Transferring)
 					{
-						stream.writeUInt32(RESOURCE_CHUNK);
-						resource->writeToStream(stream);
+						// Any resources that were transferring when the resources database was last saved, may not have been completely downloaded.
+						// Mark them as NotPresent so they will be re-downloaded.
+						resource->setState(Resource::State_NotPresent);
 					}
 				}
 			}
-
-			stream.writeUInt32(EOS_CHUNK); // Write end-of-stream chunk
+			else if(chunk == EOS_CHUNK)
+			{
+				break;
+			}
+			else
+			{
+				throw glare::Exception("Unknown chunk type '" + toString(chunk) + "'");
+			}
 		}
-
-		FileUtils::moveFile(temp_path, resources_db_path);
-
-		//conPrint("\tDone saving resources to disk.  (Elapsed: " + timer.elapsedStringNSigFigs(3) + ")");
 	}
-	catch(FileUtils::FileUtilsExcep& e)
+
+
+	// Save all resources into new database format
+
+	conPrint("Saving resources into new database format...");
+	database.openAndMakeOrClearDatabase(resources_db_path); // Create the new database file
+
+	BufferOutStream temp_buf;
+	for(auto it = resource_for_url.begin(); it != resource_for_url.end(); ++it)
 	{
-		throw glare::Exception(e.what());
+		ResourceRef resource = it->second;
+		assert(!resource->database_key.valid());
+		resource->database_key = database.allocUnusedKey();
+			
+		temp_buf.clear();
+		temp_buf.writeUInt32(RESOURCE_CHUNK);
+		resource->writeToStream(temp_buf);
+
+		database.updateRecord(resource->database_key, temp_buf.buf);
 	}
+	database.flush();
+
+	conPrint("\tDone.");
 }
+
+
+void ResourceManager::createNewDatabase()
+{
+	conPrint("Creating new resources database at '" + resources_db_path + "'...");
+	
+	Lock database_lock(database_mutex); // We will always lock database_mutex before the resource manager mutex, to avoid deadlocks.
+	Lock lock(mutex);
+
+	database.openAndMakeOrClearDatabase(resources_db_path);
+}
+
+
+void ResourceManager::saveDirtyResourcesToDisk()
+{
+	ZoneScoped; // Tracy profiler
+	//conPrint("ResourceManager::saveDirtyResourcesToDisk()");
+	//Timer timer;
+	
+	Lock database_lock(database_mutex); // We will always lock database_mutex before the resource manager mutex, to avoid deadlocks.
+
+	m_buf.clear();
+	m_records.clear();
+
+	// Serialise dirty resources to m_buf while holding the resource manager mutex.  No disk access here.
+	{ // Start resource manager lock scope
+
+		ZoneScopedN("db_dirty_resources serialisation"); // Tracy profiler
+		Lock lock(mutex);
+
+		m_records.reserve(db_dirty_resources.size());
+		for(auto it = db_dirty_resources.begin(); it != db_dirty_resources.end(); ++it)
+		{
+			ResourceRef resource = *it;
+
+			if(!resource->database_key.valid())
+				resource->database_key = database.allocUnusedKey();
+
+			RecordToWrite record;
+			record.database_key = resource->database_key;
+			record.offset = m_buf.buf.size();
+
+			m_buf.writeUInt32(RESOURCE_CHUNK);
+			resource->writeToStream(m_buf);
+
+			record.len = m_buf.buf.size() - record.offset;
+			m_records.push_back(record);
+		}
+		db_dirty_resources.clear();
+	} // end mutex lock scope
+
+	// Write the serialised resource records to disk without holding the resource manager mutex.
+	for(size_t i=0; i<m_records.size(); ++i)
+	{
+		database.updateRecord(m_records[i].database_key, ArrayRef<uint8>(&m_buf.buf[m_records[i].offset], m_records[i].len));
+	}
+	if(!m_records.empty())
+		database.flush();
+
+	//conPrint("ResourceManager::saveDirtyResourcesToDisk() done.  Saved " + toString(m_records.size()) + " resource(s). (Elapsed: " + timer.elapsedStringMSWIthNSigFigs(3) + ")");
+}
+
+
+#endif // GUI_CLIENT

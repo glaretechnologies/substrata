@@ -275,14 +275,14 @@ void DownloadResourcesThread::doRun()
 									} // End scope for FileOutStream
 
 									resource->setState(Resource::State_Present);
-									resource_manager->markAsChanged();
+									resource_manager->addResourceToDBDirtySet(resource);
 
 									out_msg_queue->enqueue(new ResourceDownloadedMessage(URL, resource));
 								}
 								catch(glare::Exception& e)
 								{
 									resource->setState(Resource::State_NotPresent);
-									resource_manager->markAsChanged();
+									resource_manager->addResourceToDBDirtySet(resource);
 
 									//conPrint("DownloadResourcesThread: Error while writing file to disk: " + e.what());
 									out_msg_queue->enqueue(new LogMessage("DownloadResourcesThread: Error while writing file to disk: " + e.what()));
@@ -296,6 +296,8 @@ void DownloadResourcesThread::doRun()
 							resource_manager->addToDownloadFailedURLs(URL);
 
 							resource->setState(Resource::State_NotPresent);
+							resource_manager->addResourceToDBDirtySet(resource);
+
 							//conPrint("DownloadResourcesThread: Server couldn't send file '" + URL + "' (Result=" + toString(result) + ")");
 							const bool being_processed = result == 2;
 							out_msg_queue->enqueue(new LogMessage("Server couldn't send resource '" + std::string(URL.begin(), URL.end()) + (being_processed ? "' (being processed)" : "' (resource not found)")));

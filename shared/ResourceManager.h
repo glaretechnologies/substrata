@@ -16,7 +16,9 @@ Generated at 2016-01-12 12:22:34 +1300
 #if GUI_CLIENT
 #include <opengl/OpenGLTexture.h>
 #endif
-#include <Reference.h>
+#include <utils/Reference.h>
+#include <utils/Database.h>
+#include <utils/BufferOutStream.h>
 #include <map>
 #include <unordered_set>
 #include <unordered_map>
@@ -96,15 +98,17 @@ public:
 	const std::unordered_map<URLString, ResourceRef, URLStringHasher>& getResourcesForURL() const REQUIRES(mutex) { return resource_for_url; }
 	std::unordered_map<URLString, ResourceRef, URLStringHasher>& getResourcesForURL() REQUIRES(mutex) { return resource_for_url; }
 
-	bool hasChanged() const { return changed != 0; }
-	void clearChangedFlag() { changed = 0; }
-	void markAsChanged(); // Thread-safe
+	void addResourceToDBDirtySet(const ResourceRef resource);
 
 	Mutex& getMutex() RETURN_CAPABILITY(mutex) { return mutex; }
 
 	// Just used on client:
+#if GUI_CLIENT
 	void loadFromDisk(bool force_check_if_resources_exist_on_disk);
-	void saveToDisk();
+	void migrateFromOldDatabase(const std::string& old_resources_db_path, bool force_check_if_resources_exist_on_disk);
+	void createNewDatabase(); // If no resources_db present, this can be called to create it.
+	void saveDirtyResourcesToDisk();
+#endif
 	const std::string& getResourcesDBPath() const { return resources_db_path; }
 
 	std::string getDiagnostics() const;
@@ -114,7 +118,6 @@ private:
 
 	mutable Mutex mutex;
 	std::unordered_map<URLString, ResourceRef, URLStringHasher> resource_for_url			GUARDED_BY(mutex); // Use unordered_map for now instead of HashMap so we don't need to specify an empty key.
-	glare::AtomicInt changed;
 
 
 	std::unordered_set<URLString, URLStringHasher> download_failed_URLs; // Ephemeral state, used to prevent trying to download the same resource over and over again in one client execution.
@@ -122,6 +125,23 @@ private:
 public:
 	// Total amount of memory in LoadedBuffer objects that are not persistently used.
 	glare::AtomicInt total_unused_loaded_buffer_size_B;
+
+private:
+
+#if GUI_CLIENT
+	std::unordered_set<ResourceRef, ResourceRefHash> db_dirty_resources				GUARDED_BY(mutex);
+
+	struct RecordToWrite
+	{
+		DatabaseKey database_key;
+		size_t offset, len; // Location of the serialised resource chunk in buf.
+	};
+
+	mutable Mutex database_mutex;
+	Database database																GUARDED_BY(database_mutex);
+	BufferOutStream m_buf															GUARDED_BY(database_mutex);
+	std::vector<RecordToWrite> m_records											GUARDED_BY(database_mutex);
+#endif
 };
 
 

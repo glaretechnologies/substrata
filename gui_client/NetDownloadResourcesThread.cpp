@@ -142,6 +142,9 @@ void NetDownloadResourcesThread::doRun()
 
 							// Add an extension based on the mime type.
 							if(!extension.empty())
+							{
+								Lock lock(resource_manager->getMutex());
+
 								if(!hasExtension(resource->getRawLocalPath(), extension))
 								{
 									resource->setRawLocalPath(resource->getRawLocalPath() + "." + extension);
@@ -152,6 +155,7 @@ void NetDownloadResourcesThread::doRun()
 
 									if(VERBOSE) conPrint("Added extension to local path, new local path: " + resource_manager->getLocalAbsPathForResource(*resource));
 								}
+							}
 
 							
 
@@ -164,14 +168,14 @@ void NetDownloadResourcesThread::doRun()
 								if(VERBOSE) conPrint("NetDownloadResourcesThread: Wrote downloaded file to '" + path + "'. (len=" + toString(data.size()) + ") ");
 
 								resource->setState(Resource::State_Present);
-								resource_manager->markAsChanged();
+								resource_manager->addResourceToDBDirtySet(resource);
 
 								out_msg_queue->enqueue(new ResourceDownloadedMessage(url, resource));
 							}
 							catch(FileUtils::FileUtilsExcep& e)
 							{
 								resource->setState(Resource::State_NotPresent);
-								resource_manager->markAsChanged();
+								resource_manager->addResourceToDBDirtySet(resource);
 								if(VERBOSE) conPrint("NetDownloadResourcesThread: Error while writing file to disk: " + e.what());
 							}
 						}
@@ -181,7 +185,7 @@ void NetDownloadResourcesThread::doRun()
 					catch(glare::Exception& e)
 					{
 						resource->setState(Resource::State_NotPresent);
-						resource_manager->markAsChanged();
+						resource_manager->addResourceToDBDirtySet(resource);
 						if(VERBOSE) conPrint("NetDownloadResourcesThread: Error while downloading file: " + e.what());
 					}
 				}
