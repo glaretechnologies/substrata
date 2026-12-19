@@ -10,6 +10,7 @@ Copyright Glare Technologies Limited 2024 -
 #include <utils/Timer.h>
 #include <utils/Lock.h>
 #include <utils/StringUtils.h>
+#include <tracy/Tracy.hpp>
 #include <algorithm>
 
 
@@ -27,6 +28,7 @@ DownloadingResourceQueue::~DownloadingResourceQueue()
 
 void DownloadingResourceQueue::enqueueOrUpdateItem(/*const DownloadQueueItem& item*/const URLString& URL, const Vec4f& pos, float size_factor)
 {
+	ZoneScoped; // Tracy profiler
 	assert(pos.isFinite());
 
 	bool already_inserted;
@@ -83,6 +85,8 @@ struct QueueItemDistComparator
 
 void DownloadingResourceQueue::sortQueue(const Vec3d& campos_) // Sort queue
 {
+	ZoneScoped; // Tracy profiler
+
 	// Sort download list by distance from camera
 	const Vec4f campos_zero_w((float)campos_.x, (float)campos_.y, (float)campos_.z, 0.f);
 
