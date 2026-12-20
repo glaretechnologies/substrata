@@ -701,13 +701,13 @@ void ResourceManager::saveDirtyResourcesToDisk()
 	{
 		for(size_t i=0; i<m_records.size(); ++i)
 			database.updateRecord(m_records[i].database_key, ArrayRef<uint8>(&m_buf.buf[m_records[i].offset], m_records[i].len));
+		database.closeOutputFileWriter();
 	}
 	catch(...)
 	{
-		database.closeOutputFileWriter();
+		try { database.closeOutputFileWriter(); } catch(...) {}
 		throw;
 	}
-	database.closeOutputFileWriter();
 
 	//conPrint("ResourceManager::saveDirtyResourcesToDisk() done.  Saved " + toString(m_records.size()) + " resource(s). (Elapsed: " + timer.elapsedStringMSWIthNSigFigs(3) + ")");
 }
