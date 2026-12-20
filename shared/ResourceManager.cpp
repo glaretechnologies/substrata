@@ -7,6 +7,7 @@ Generated at 2016-01-12 12:22:34 +1300
 #include "ResourceManager.h"
 
 
+#include <utils/InterProcessLock.h>
 #include <utils/ConPrint.h>
 #include <utils/StringUtils.h>
 #include <utils/FileUtils.h>
@@ -154,7 +155,7 @@ ResourceRef ResourceManager::getOrCreateResourceForURL(const URLString& URL) // 
 		);
 		resource_for_url[URL_copy] = resource;
 #if GUI_CLIENT
-		this->db_dirty_resources.insert(resource);
+		markDirty(resource);
 #endif
 		return resource;
 	}
@@ -200,7 +201,7 @@ void ResourceManager::copyLocalFileToResourceDir(const std::string& local_path, 
 			ResourceRef resource = getOrCreateResourceForURL(URL);
 			resource->setState(Resource::State_Present);
 #if GUI_CLIENT
-			this->db_dirty_resources.insert(resource);
+			markDirty(resource);
 #endif
 		}
 	}
@@ -228,7 +229,7 @@ void ResourceManager::setResourceAsLocallyPresentForURL(const URLString& URL) //
 		ResourceRef res = getOrCreateResourceForURL(URL);
 		res->setState(Resource::State_Present);
 #if GUI_CLIENT
-		this->db_dirty_resources.insert(res);
+		markDirty(res);
 #endif
 	}
 	catch(FileUtils::FileUtilsExcep& e)
@@ -305,7 +306,7 @@ void ResourceManager::addResource(const ResourceRef& res)
 	if(!res->external_resource) // External resources aren't saved to disk, so we don't need to write them to the disk DB.
 	{
 #if GUI_CLIENT
-		this->db_dirty_resources.insert(res);
+		markDirty(res);
 #endif
 	}
 }
@@ -315,7 +316,7 @@ void ResourceManager::addResourceToDBDirtySet(const ResourceRef resource)
 { 
 #if GUI_CLIENT
 	Lock lock(mutex);
-	db_dirty_resources.insert(resource);
+	markDirty(resource);
 #endif
 }
 
@@ -386,6 +387,85 @@ std::string ResourceManager::getDiagnostics() const
 #if GUI_CLIENT
 
 
+bool ResourceManager::isDatabaseWriter() const
+{
+#if defined(EMSCRIPTEN)
+	return false;
+#else
+	return writer_lock.nonNull();
+#endif
+}
+
+
+void ResourceManager::markDirty(const ResourceRef& resource)
+{
+	if(isDatabaseWriter() && !resource->external_resource)
+		db_dirty_resources.insert(resource);
+}
+
+
+static const std::string ACCESS_LOCK_FILENAME_SUFFIX = "_access.lock";
+
+
+// This lock code is so that the client resources database won't get corrupted if two clients run at the same time:
+// The second and subsequent clients open the database in a read-only mode as they can't get a write lock on it.
+// Clients also don't read from the database while another client is writing to it. (this is controlled with the access lock)
+Reference<ResourceManager> ResourceManager::openClientDatabase(const std::string& resources_dir, const std::string& db_path,
+	const std::string& old_db_path, bool temporary, bool check_files)
+{
+#if defined(EMSCRIPTEN)
+	// The web client uses an ephemeral filesystem.
+	return new ResourceManager(resources_dir, db_path);
+#else
+	// Hold the access lock while loading the database so another client can't write to it.
+	Reference<InterProcessLock> access_lock = new InterProcessLock(db_path + ACCESS_LOCK_FILENAME_SUFFIX, InterProcessLock::Mode_Blocking);
+
+	// Only one client keeps the writer lock for the lifetime of its resource manager.
+	// Try and get the writer lock.
+	Reference<InterProcessLock> writer_lock = new InterProcessLock(db_path + "_writer.lock", InterProcessLock::Mode_NonBlocking);
+	if(!writer_lock->isLocked()) // If we failed to get it:
+	{
+		writer_lock = nullptr;
+		conPrint("Another client is writing to '" + db_path + "'.  Loading resources in read-only mode.");
+	}
+
+	ResourceManagerRef manager = new ResourceManager(resources_dir, db_path);
+	manager->writer_lock = writer_lock;
+
+	if(temporary)
+	{
+		// Every temporary session starts empty. Only the writer can reset the file.
+		if(manager->isDatabaseWriter())
+			manager->createNewDatabase();
+		return manager;
+	}
+
+	try
+	{
+		if(FileUtils::fileExists(db_path))
+			manager->loadFromDisk(check_files);
+		else if(manager->isDatabaseWriter())
+		{
+			if(FileUtils::fileExists(old_db_path))
+				manager->migrateFromOldDatabase(old_db_path, check_files);
+			else
+				manager->createNewDatabase();
+		}
+	}
+	catch(glare::Exception& e)
+	{
+		conPrint("WARNING: failed to load resources database: " + e.what());
+		// Discard the partial index and close the mapped file while retaining the writer lock.
+		manager = new ResourceManager(resources_dir, db_path);
+		manager->writer_lock = writer_lock;
+		if(manager->isDatabaseWriter())
+			manager->createNewDatabase();
+	}
+	return manager;
+#endif
+}
+
+
 static const uint32 RESOURCE_MANAGER_MAGIC_NUMBER = 587732371;
 static const uint32 RESOURCE_MANAGER_SERIALISATION_VERSION = 2;
 static const uint32 RESOURCE_CHUNK = 103;
@@ -394,7 +474,7 @@ static const uint32 EOS_CHUNK = 1000;
 Version history:
 2: Serialising resource state
 
-Note: moved to new database format ~19/dec/2026.
+Note: moved to new database format ~19/dec/2026, which has its own magic number.
 */
 
 void ResourceManager::loadFromDisk(bool force_check_if_resources_exist_on_disk)
@@ -451,7 +531,7 @@ void ResourceManager::loadFromDisk(bool force_check_if_resources_exist_on_disk)
 					num_resources_present++;
 
 				if(resource->getState() != prev_resource_state) // Add to DB-dirty set if we changed a resource state, so the resource gets saved to disk.
-					this->db_dirty_resources.insert(resource);
+					markDirty(resource);
 			}
 			else
 			{
@@ -549,7 +629,7 @@ void ResourceManager::migrateFromOldDatabase(const std::string& old_resources_db
 
 		database.updateRecord(resource->database_key, temp_buf.buf);
 	}
-	database.flush();
+	database.closeOutputFileWriter();
 
 	conPrint("\tDone.");
 }
@@ -569,13 +649,24 @@ void ResourceManager::createNewDatabase()
 void ResourceManager::saveDirtyResourcesToDisk()
 {
 	ZoneScoped; // Tracy profiler
-	//conPrint("ResourceManager::saveDirtyResourcesToDisk()");
-	//Timer timer;
+	if(!isDatabaseWriter())
+		return;
 	
 	Lock database_lock(database_mutex); // We will always lock database_mutex before the resource manager mutex, to avoid deadlocks.
 
 	m_buf.clear();
 	m_records.clear();
+
+	{
+		Lock lock(mutex);
+		if(db_dirty_resources.empty())
+			return;
+	}
+
+#if !defined(EMSCRIPTEN)
+	// Wait outside the resource manager mutex and before consuming the dirty set.
+	InterProcessLock access_lock(resources_db_path + ACCESS_LOCK_FILENAME_SUFFIX, InterProcessLock::Mode_Blocking);
+#endif
 
 	// Serialise dirty resources to m_buf while holding the resource manager mutex.  No disk access here.
 	{ // Start resource manager lock scope
@@ -604,13 +695,19 @@ void ResourceManager::saveDirtyResourcesToDisk()
 		db_dirty_resources.clear();
 	} // end mutex lock scope
 
-	// Write the serialised resource records to disk without holding the resource manager mutex.
-	for(size_t i=0; i<m_records.size(); ++i)
+	// Close the output file writer so other processes can read the database.
+	// Make sure we do this even if writing a record fails.
+	try
 	{
-		database.updateRecord(m_records[i].database_key, ArrayRef<uint8>(&m_buf.buf[m_records[i].offset], m_records[i].len));
+		for(size_t i=0; i<m_records.size(); ++i)
+			database.updateRecord(m_records[i].database_key, ArrayRef<uint8>(&m_buf.buf[m_records[i].offset], m_records[i].len));
 	}
-	if(!m_records.empty())
-		database.flush();
+	catch(...)
+	{
+		database.closeOutputFileWriter();
+		throw;
+	}
+	database.closeOutputFileWriter();
 
 	//conPrint("ResourceManager::saveDirtyResourcesToDisk() done.  Saved " + toString(m_records.size()) + " resource(s). (Elapsed: " + timer.elapsedStringMSWIthNSigFigs(3) + ")");
 }

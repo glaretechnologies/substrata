@@ -207,6 +207,8 @@ ${UTILS_DIR}/MemMappedFile.cpp
 ${UTILS_DIR}/MemMappedFile.h
 ${UTILS_DIR}/MessageableThread.cpp
 ${UTILS_DIR}/MessageableThread.h
+${UTILS_DIR}/InterProcessLock.cpp
+${UTILS_DIR}/InterProcessLock.h
 ${UTILS_DIR}/Mutex.cpp
 ${UTILS_DIR}/Mutex.h
 ${UTILS_DIR}/MyThread.cpp

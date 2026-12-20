@@ -416,49 +416,18 @@ void GUIClient::postConnectInitialise()
 	// In this case, we want to check if each resource is actually present on disk in the current resources dir.
 	const std::string last_resources_dir = settings->getStringValue("last_resources_dir", "");
 	const bool resources_dir_changed = last_resources_dir != resources_dir;
-	if(resources_dir_changed)
-		settings->setStringValue("last_resources_dir", resources_dir);
-
-	// --use_temp_resources_db is an option to use an empty, fresh resources database for testing.  Use a different filename for such a database.
 	const bool use_temp_resources = parsed_args.isArgPresent("--use_temp_resources_db");
-
-	const std::string old_resource_db_filename = use_temp_resources ? "resources_db_temp"  : "resources_db";
-	const std::string new_resource_db_filename = use_temp_resources ? "resources_db_temp2" : "resources_db2";
-
-	const std::string old_resources_db_path = appdata_path + "/" + old_resource_db_filename;
-	const std::string new_resources_db_path = appdata_path + "/" + new_resource_db_filename;
-
-	// Start from an empty resource database if using --use_temp_resources_db
-	if(use_temp_resources && FileUtils::fileExists(new_resources_db_path))
-		FileUtils::deleteFile(new_resources_db_path);
-
-	resource_manager = new ResourceManager(resources_dir, new_resources_db_path);
-
-	try
-	{
-		if(FileUtils::fileExists(new_resources_db_path))
-			resource_manager->loadFromDisk(/*check_if_resources_exist_on_disk=*/resources_dir_changed);
-		else if(FileUtils::fileExists(old_resources_db_path) && !use_temp_resources)
-			resource_manager->migrateFromOldDatabase(old_resources_db_path, /*check_if_resources_exist_on_disk=*/resources_dir_changed);
-		else
-			resource_manager->createNewDatabase();
-	}
-	catch(glare::Exception& e)
-	{
-		conPrint("WARNING: failed to load resources database: " + e.what());
-		conPrint("Recreating resources database...");
-
-		// Close and recreate ResourceManager, as any partially loaded resources will have invalid database_keys etc.
-		resource_manager = nullptr; // Close any open database files.
-
-		resource_manager = new ResourceManager(resources_dir, new_resources_db_path);
-		resource_manager->createNewDatabase();
-		// Let exceptions thrown from createNewDatabase() propagate down the call stack so an error dialog is shown.
-	}
+	const std::string db_path = appdata_path + (use_temp_resources ? "/resources_db_temp2" : "/resources_db2");
+	resource_manager = ResourceManager::openClientDatabase(resources_dir, db_path, appdata_path + "/resources_db", use_temp_resources, resources_dir_changed);
 
 #if !defined(EMSCRIPTEN)
-	// With Emscripten we use an ephemeral virtual file system, so no point in saving resource manager state to it.
-	save_resources_db_thread_manager.addThread(new SaveResourcesDBThread(resource_manager));
+	if(resource_manager->isDatabaseWriter())
+	{
+		// Only the persistent writer can change which cache directory the database describes.
+		if(resources_dir_changed && !use_temp_resources)
+			settings->setStringValue("last_resources_dir", resources_dir);
+		save_resources_db_thread_manager.addThread(new SaveResourcesDBThread(resource_manager));
+	}
 
 	// We don't use GarbageDeleterThread with Emscripten.
 	garbage_deleter_thread_manager.addThread(new GarbageDeleterThread());

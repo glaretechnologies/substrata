@@ -24,6 +24,7 @@ Generated at 2016-01-12 12:22:34 +1300
 #include <unordered_map>
 #include <Mutex.h>
 #include <AtomicInt.h>
+class InterProcessLock;
 
 
 /*=====================================================================
@@ -104,9 +105,9 @@ public:
 
 	// Just used on client:
 #if GUI_CLIENT
-	void loadFromDisk(bool force_check_if_resources_exist_on_disk);
-	void migrateFromOldDatabase(const std::string& old_resources_db_path, bool force_check_if_resources_exist_on_disk);
-	void createNewDatabase(); // If no resources_db present, this can be called to create it.
+	static Reference<ResourceManager> openClientDatabase(const std::string& resources_dir, const std::string& db_path,
+		const std::string& old_db_path, bool temporary, bool check_files);
+	bool isDatabaseWriter() const;
 	void saveDirtyResourcesToDisk();
 #endif
 	const std::string& getResourcesDBPath() const { return resources_db_path; }
@@ -129,6 +130,16 @@ public:
 private:
 
 #if GUI_CLIENT
+	void loadFromDisk(bool force_check_if_resources_exist_on_disk);
+	void migrateFromOldDatabase(const std::string& old_resources_db_path, bool force_check_if_resources_exist_on_disk);
+	void createNewDatabase(); // If no resources_db present, this can be called to create it.
+
+#if !defined(EMSCRIPTEN)
+	// Declared before database so the database closes before the writer lock is released.
+	Reference<InterProcessLock> writer_lock;
+#endif
+	void markDirty(const ResourceRef& resource) REQUIRES(mutex);
+
 	std::unordered_set<ResourceRef, ResourceRefHash> db_dirty_resources				GUARDED_BY(mutex);
 
 	struct RecordToWrite
