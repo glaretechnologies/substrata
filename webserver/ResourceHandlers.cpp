@@ -16,6 +16,7 @@ Copyright Glare Technologies Limited 2021 -
 #include "../server/Order.h"
 #include <graphics/FormatDecoderGLTF.h>
 #include <graphics/BatchedMesh.h>
+#include <maths/mathstypes.h>
 #include <ConPrint.h>
 #include <Exception.h>
 #include <Lock.h>
@@ -142,29 +143,29 @@ void handleResourceRequest(ServerAllWorldsState& world_state, const web::Request
 					for(size_t i=0; i<request.ranges.size(); ++i)
 					{
 						const web::Range range = request.ranges[i];
-						if(range.start < 0 || range.start >= (int64)file.fileSize())
+						const int64 file_size = (int64)file.fileSize();
+						if(range.start < 0 || range.start >= file_size)
 							throw glare::Exception("invalid range");
-						
-						int64 range_size;
+
+						int64 end_incl;
 						if(range.end_incl == -1) // if this range is just to the end:
-							range_size = (int64)file.fileSize() - range.start;
+							end_incl = file_size - 1;
 						else
 						{
 							if(range.start > range.end_incl)
 								throw glare::Exception("invalid range");
-							range_size = range.end_incl - range.start + 1;
+							end_incl = myMin<int64>(range.end_incl, file_size - 1); // A last-pos at or past the end of the file means the range goes to the end of the file (RFC 9110 14.1.2).
 						}
 
-						const int64 use_range_end = range.start + range_size;
-						if(use_range_end > (int64)file.fileSize())
-							throw glare::Exception("invalid range");
+						const int64 use_range_end = end_incl + 1; // exclusive
+						const int64 range_size = use_range_end - range.start;
 
 						//conPrint("\thandleResourceRequest: serving data range (start: " + toString(range.start) + ", range_size: " + toString(range_size) + ")");
 				
 						const std::string response = 
 							"HTTP/1.1 206 Partial Content\r\n"
 							"Content-Type: " + content_type + "\r\n"
-							"Content-Range: bytes " + toString(range.start) + "-" + toString(use_range_end - 1) + "/" + toString(file.fileSize()) + "\r\n" // Note that ranges are inclusive, hence the - 1.
+							"Content-Range: bytes " + toString(range.start) + "-" + toString(end_incl) + "/" + toString(file.fileSize()) + "\r\n"
 							"Cache-Control: max-age=1000000000, immutable\r\n"
 							"Connection: Keep-Alive\r\n"
 							"Content-Length: " + toString(range_size) + "\r\n"
