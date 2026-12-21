@@ -35,7 +35,10 @@ public:
 
 	// The lens sensor distance to render with.  In tracking camera mode this zooms in from lens_sensor_dist as the target moves away, keeping the target the same size in frame.
 	double getEffectiveLensSensorDist() const;
-	
+
+	// Returns the lens sensor distance that gives a horizontal field of view of fov_degrees, for a sensor of width sensor_width.
+	static double lensSensorDistForHorizontalFOV(double fov_degrees, double sensor_width);
+
 	void setFirstPersonPosition(const Vec3d& pos); // Set just the first-person position, leave the third-person position unchanged.
 	void setThirdPersonCamPosition(const Vec3d& pos);
 	void setFirstAndThirdPersonPositions(const Vec3d& pos); // Set first person position to pos, Set a suitable third-person target and camera position set back from pos.

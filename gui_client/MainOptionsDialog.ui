@@ -71,7 +71,7 @@
    <item>
     <widget class="QGroupBox" name="groupBox">
      <property name="title">
-      <string>Graphics (restart Substrata to apply changes)</string>
+      <string>Graphics</string>
      </property>
      <layout class="QVBoxLayout" name="verticalLayout_2">
       <item>
@@ -141,7 +141,68 @@
            </property>
           </widget>
          </item>
+         <item row="1" column="0">
+          <widget class="QLabel" name="FOVLabel">
+           <property name="toolTip">
+            <string>Horizontal camera field of view</string>
+           </property>
+           <property name="text">
+            <string>Field of view</string>
+           </property>
+          </widget>
+         </item>
+         <item row="1" column="1">
+          <widget class="QWidget" name="FOVContainer" native="true">
+           <layout class="QHBoxLayout" name="FOVHorizontalLayout">
+            <property name="leftMargin">
+             <number>0</number>
+            </property>
+            <property name="topMargin">
+             <number>0</number>
+            </property>
+            <property name="rightMargin">
+             <number>0</number>
+            </property>
+            <property name="bottomMargin">
+             <number>0</number>
+            </property>
+            <item>
+             <widget class="QSlider" name="FOVHorizontalSlider">
+              <property name="minimum">
+               <number>60</number>
+              </property>
+              <property name="maximum">
+               <number>120</number>
+              </property>
+              <property name="value">
+               <number>90</number>
+              </property>
+              <property name="orientation">
+               <enum>Qt::Horizontal</enum>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="FOVValueLabel">
+              <property name="text">
+               <string>90°</string>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </widget>
+         </item>
         </layout>
+       </widget>
+      </item>
+      <item>
+       <widget class="QLabel" name="graphicsRestartNoteLabel">
+        <property name="text">
+         <string>Changes to MSAA, shadows, bloom and volumetric clouds apply after restarting Substrata.</string>
+        </property>
+        <property name="wordWrap">
+         <bool>true</bool>
+        </property>
        </widget>
       </item>
      </layout>

@@ -520,6 +520,7 @@ void GUIClient::afterGLInitInitialise(double device_pixel_ratio, Reference<OpenG
 
 	this->only_load_most_important_obs = settings->getBoolValue(/*MainOptionsDialog::onlyLoadMostImportantObsKey=*/"only_load_most_important_obs", /*default value=*/onlyLoadMostImportantObjectsDefaultValue());
 
+	applyFOVSetting();
 
 
 	opengl_engine->setReloadShadersCallback(this);
@@ -6471,6 +6472,21 @@ bool GUIClient::onlyLoadMostImportantObjectsDefaultValue()
 		return true;
 #endif
 	return false;
+}
+
+
+double GUIClient::getFOVSettingLensSensorDist()
+{
+	const int fov_degrees = myClamp(settings->getIntValue(/*MainOptionsDialog::FOVKey()=*/"setting/FOV", /*default value=*/defaultFOVDegrees(is_probably_touch_device)), minFOVDegrees(), maxFOVDegrees());
+
+	// All main-view render paths (GlWidget, SDLClient) use a sensor width of 0.035.
+	return CameraController::lensSensorDistForHorizontalFOV((double)fov_degrees, /*sensor_width=*/0.035);
+}
+
+
+void GUIClient::applyFOVSetting()
+{
+	cam_controller.lens_sensor_dist = getFOVSettingLensSensorDist();
 }
 
 

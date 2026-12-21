@@ -38,6 +38,8 @@ public:
 
 	static const QString volumetricCloudsKey() { return "setting/volumetric_clouds"; }
 
+	static const QString FOVKey() { return "setting/FOV"; } // Horizontal field of view in degrees.  NOTE: also read in GUIClient::applyFOVSetting().
+
 	static const QString limitFPSKey() { return "setting/limit_FPS"; }
 
 	static const QString FPSLimitKey() { return "setting/FPS_limit"; }
@@ -74,6 +76,7 @@ private slots:;
 
 	void on_inputDeviceComboBox_currentIndexChanged(int index);
 	void on_inputVolumeScaleHorizontalSlider_valueChanged(int new_value);
+	void on_FOVHorizontalSlider_valueChanged(int new_value);
 
 private:
 	QSettings* settings;

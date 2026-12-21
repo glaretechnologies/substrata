@@ -45,14 +45,14 @@ CameraController::CameraController()
 	free_cam_desired_vel = Vec3d(0.0);
 	free_cam_vel = Vec3d(0.0);
 
-	lens_sensor_dist = 0.025;
+	lens_sensor_dist = 0.0175;
 	tracking_cam_start_dist = 1;
 
 	autofocus_mode = AutofocusMode_Off;
 
 
 	// NOTE: Call initialise after the member variables above have been initialised.
-	initialise(Vec3d(0.0), Vec3d(0, 1, 0), Vec3d(0, 0, 1), /*lens_sensor_dist=*/0.025, 0, 0);
+	initialise(Vec3d(0.0), Vec3d(0, 1, 0), Vec3d(0, 0, 1), /*lens_sensor_dist=*/0.0175, 0, 0);
 }
 
 
@@ -215,6 +215,13 @@ double CameraController::getEffectiveLensSensorDist() const
 	}
 	else
 		return lens_sensor_dist;
+}
+
+
+double CameraController::lensSensorDistForHorizontalFOV(double fov_degrees, double sensor_width)
+{
+	// tan(fov/2) = (sensor_width/2) / lens_sensor_dist
+	return (sensor_width * 0.5) / std::tan(fov_degrees * (Maths::pi<double>() / 180.0) * 0.5);
 }
 
 

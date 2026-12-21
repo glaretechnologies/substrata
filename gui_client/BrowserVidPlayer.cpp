@@ -424,7 +424,8 @@ EM_JS(int, makeTwitchHTMLView, (const char* iframe_src_url), {
 });
 
 
-EM_JS(void, setHTMLElementCSSTransform, (int handle, const char* matrix_string), {
+// lens_to_sensor_ratio is the camera's lens sensor distance divided by its sensor width, used to set the CSS perspective so that it matches the 3D render.
+EM_JS(void, setHTMLElementCSSTransform, (int handle, const char* matrix_string, float lens_to_sensor_ratio), {
 	//console.log("=================setHTMLElementCSSTransform()================");
 	//console.log("handle: " + handle);
 	//console.log("matrix_string: " + UTF8ToString(matrix_string));
@@ -437,7 +438,7 @@ EM_JS(void, setHTMLElementCSSTransform, (int handle, const char* matrix_string),
 
 	let vw = document.getElementById('canvas').offsetWidth;
 	// console.log("JS vw: " + vw.toString());
-	let pers_str = ((0.025 / 0.035) * document.getElementById('canvas').offsetWidth).toString() + "px";
+	let pers_str = (lens_to_sensor_ratio * document.getElementById('canvas').offsetWidth).toString() + "px";
 	// console.log("Setting perspective to " + pers_str);
 	document.getElementById('iframe-container-camera').style.perspective = pers_str;
 });
@@ -677,7 +678,8 @@ void BrowserVidPlayer::process(GUIClient* gui_client, OpenGLEngine* opengl_engin
 		{
 			const float vw = (float)opengl_engine->getViewPortWidth();
 			const float vh = (float)opengl_engine->getViewPortHeight();
-			const float cam_dist = (opengl_engine->getCurrentScene()->lens_sensor_dist / opengl_engine->getCurrentScene()->use_sensor_width) * vw;
+			const float lens_to_sensor_ratio = opengl_engine->getCurrentScene()->lens_sensor_dist / opengl_engine->getCurrentScene()->use_sensor_width;
+			const float cam_dist = lens_to_sensor_ratio * vw;
 
 			const float elem_w_px = 1024;
 			const float elem_h_px = 576;
@@ -696,7 +698,7 @@ void BrowserVidPlayer::process(GUIClient* gui_client, OpenGLEngine* opengl_engin
 					matrix_string += ", ";
 			}
 			matrix_string += ")";
-			setHTMLElementCSSTransform(html_view_handle, matrix_string.c_str());
+			setHTMLElementCSSTransform(html_view_handle, matrix_string.c_str(), lens_to_sensor_ratio);
 		}
 		else
 		{

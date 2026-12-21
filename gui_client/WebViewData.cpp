@@ -31,7 +31,7 @@ Copyright Glare Technologies Limited 2023 -
 
 // Defined in BrowserVidPlayer.cpp
 extern "C" void destroyHTMLViewJS(int handle);
-extern "C" void setHTMLElementCSSTransform(int handle, const char* matrix_string);
+extern "C" void setHTMLElementCSSTransform(int handle, const char* matrix_string, float lens_to_sensor_ratio);
 extern "C" int makeHTMLViewJS();
 
 
@@ -234,7 +234,8 @@ void WebViewData::process(GUIClient* gui_client, OpenGLEngine* opengl_engine, Wo
 	{
 		const float vw = (float)opengl_engine->getViewPortWidth();
 		const float vh = (float)opengl_engine->getViewPortHeight();
-		const float cam_dist = (opengl_engine->getCurrentScene()->lens_sensor_dist / opengl_engine->getCurrentScene()->use_sensor_width) * vw;
+		const float lens_to_sensor_ratio = opengl_engine->getCurrentScene()->lens_sensor_dist / opengl_engine->getCurrentScene()->use_sensor_width;
+		const float cam_dist = lens_to_sensor_ratio * vw;
 
 		const float elem_w_px = 1024;
 		const float elem_h_px = 576;
@@ -253,7 +254,7 @@ void WebViewData::process(GUIClient* gui_client, OpenGLEngine* opengl_engine, Wo
 				matrix_string += ", ";
 		}
 		matrix_string += ")";
-		setHTMLElementCSSTransform(html_view_handle, matrix_string.c_str());
+		setHTMLElementCSSTransform(html_view_handle, matrix_string.c_str(), lens_to_sensor_ratio);
 	}
 #endif // end if EMSCRIPTEN
 

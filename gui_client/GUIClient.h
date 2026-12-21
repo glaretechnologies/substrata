@@ -195,6 +195,14 @@ public:
 	static float defaultObjectLoadDistance(bool low_mem_mode) { return low_mem_mode ? 200.f : 2000.f; }
 	bool onlyLoadMostImportantObjectsDefaultValue();
 
+	// Horizontal camera field of view, set in the options dialog.
+	// NOTE: Should match slider values in MainOptionsDialog.ui.
+	static int minFOVDegrees() { return 60; }
+	static int maxFOVDegrees() { return 120; }
+	static int defaultFOVDegrees(bool touch_device) { return touch_device ? 70 : 90; } // Phones and tablets use a narrower view, as the screen covers less of the user's vision.
+	double getFOVSettingLensSensorDist(); // The camera lens sensor distance that gives the FOV setting.
+	void applyFOVSetting(); // Sets the camera lens sensor distance from the FOV setting.
+
 
 	void timerEvent(const MouseCursorState& mouse_cursor_state);
 

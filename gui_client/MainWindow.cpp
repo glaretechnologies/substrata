@@ -3824,6 +3824,9 @@ void MainWindow::on_actionOptions_triggered()
 
 		gui_client.setOnlyLoadMostImportantObs(settings->value(MainOptionsDialog::onlyLoadMostImportantObsKey(), /*default val=*/gui_client.onlyLoadMostImportantObjectsDefaultValue()).toBool());
 
+		if(!gui_client.photo_mode_ui) // Photo mode controls the focal length while it is enabled.  The FOV setting is applied when photo mode is exited.
+			gui_client.applyFOVSetting();
+
 		//ui->glWidget->opengl_engine->setMSAAEnabled(settings->value(MainOptionsDialog::MSAAKey(), /*default val=*/true).toBool());
 		gui_client.opengl_engine->setSSAOEnabled(ui->glWidget->allow_SSAO && settings->value(MainOptionsDialog::SSAOKey(), /*default val=*/false).toBool());
 

@@ -203,7 +203,7 @@ PhotoModeUI::PhotoModeUI(GUIClient* gui_client_, GLUIRef gl_ui_, const Reference
 		/*min val=*/0, /*max val=*/2, /*initial val=*/1, /*scroll speed=*/1.0, /*parent grid container=*/camera_grid_container);
 
 	makePhotoModeSlider(focal_length_slider, /*label=*/"Focal length", /*tooltip=*/"Camera focal length", 
-		/*min val=*/0.010, /*max val=*/1.0, /*initial val=*/0.025, /*scroll speed=*/0.05, /*parent grid container=*/camera_grid_container);
+		/*min val=*/0.010, /*max val=*/1.0, /*initial val=*/gui_client->getFOVSettingLensSensorDist(), /*scroll speed=*/0.05, /*parent grid container=*/camera_grid_container);
 
 	makePhotoModeSlider(roll_slider, /*label=*/"Roll", /*tooltip=*/"Camera roll angle", 
 		/*min val=*/-90, /*max val=*/90, /*initial val=*/0, /*scroll speed=*/1.0, /*parent grid container=*/camera_grid_container);
@@ -908,7 +908,7 @@ void PhotoModeUI::resetControlsToPhotoModeDefaults()
 	dof_focus_distance_slider.setValueNoEvent(sliderValForFocusDist(1.0), gl_ui); // setValueNoEvent so don't disable autofocus
 	ev_adjust_slider.setValue(0.0, gl_ui);
 	saturation_slider.setValue(1.0, gl_ui);
-	focal_length_slider.setValue(0.025, gl_ui);
+	focal_length_slider.setValue(gui_client->getFOVSettingLensSensorDist(), gl_ui);
 	roll_slider.setValue(0.0, gl_ui);
 
 	opengl_engine->getCurrentScene()->dof_blur_strength = 0.0f; // Should already be set to zero but make sure.
@@ -930,10 +930,12 @@ void PhotoModeUI::resetControlsToNonPhotoModeDefaults()
 	dof_focus_distance_slider.setValue(sliderValForFocusDist(1.0), gl_ui);
 	ev_adjust_slider.setValue(0.0, gl_ui);
 	saturation_slider.setValue(1.0, gl_ui);
-	focal_length_slider.setValue(0.025, gl_ui);
+	focal_length_slider.setValue(gui_client->getFOVSettingLensSensorDist(), gl_ui);
 	roll_slider.setValue(0.0, gl_ui);
 
 	opengl_engine->getCurrentScene()->dof_blur_strength = 0.0f; // Should already be set to zero but make sure.
+
+	gui_client->applyFOVSetting(); // Set the camera directly as well, since the slider doesn't send a value-changed event if its value didn't change.
 
 	gui_client->applyWorldSettingsToOpenGLEngine(); // Update the sun direction in gl engine.
 }

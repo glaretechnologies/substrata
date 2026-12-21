@@ -175,6 +175,8 @@ MainOptionsDialog::MainOptionsDialog(QSettings* settings_, bool only_load_most_i
 	SignalBlocker::setChecked(this->SSAOCheckBox,					settings->value(SSAOKey(),					/*default val=*/true).toBool());
 	SignalBlocker::setChecked(this->bloomCheckBox,					settings->value(BloomKey(),					/*default val=*/true).toBool());
 	SignalBlocker::setChecked(this->volumetricCloudsCheckBox,		settings->value(volumetricCloudsKey(),		/*default val=*/false).toBool());
+	FOVHorizontalSlider->setValue(									myClamp(settings->value(FOVKey(), /*default val=*/GUIClient::defaultFOVDegrees(/*touch_device=*/false)).toInt(), GUIClient::minFOVDegrees(), GUIClient::maxFOVDegrees()));
+	on_FOVHorizontalSlider_valueChanged(FOVHorizontalSlider->value()); // Update label, as no valueChanged signal is emitted if the value equals the slider's initial value.
 	const bool dark_mode_default = systemPrefersDarkTheme();
 	SignalBlocker::setChecked(this->darkModeCheckBox,					settings->value(darkModeKey(), dark_mode_default).toBool());
 	
@@ -226,6 +228,7 @@ void MainOptionsDialog::accepted()
 	settings->setValue(SSAOKey(),									this->SSAOCheckBox->isChecked());
 	settings->setValue(BloomKey(),									this->bloomCheckBox->isChecked());
 	settings->setValue(volumetricCloudsKey(),						this->volumetricCloudsCheckBox->isChecked());
+	settings->setValue(FOVKey(),									this->FOVHorizontalSlider->value());
 	settings->setValue(darkModeKey(),									this->darkModeCheckBox->isChecked());
 	settings->setValue(limitFPSKey(),								this->limitFPSCheckBox->isChecked());
 	settings->setValue(FPSLimitKey(),								this->FPSLimitSpinBox->value());
@@ -265,6 +268,12 @@ void MainOptionsDialog::on_inputDeviceComboBox_currentIndexChanged(int index)
 void MainOptionsDialog::on_inputVolumeScaleHorizontalSlider_valueChanged(int new_value)
 {
 	inputVolumeScaleLabel->setText(QtUtils::toQString(toString(new_value) + " %"));
+}
+
+
+void MainOptionsDialog::on_FOVHorizontalSlider_valueChanged(int new_value)
+{
+	FOVValueLabel->setText(QtUtils::toQString(toString(new_value) + "\xC2\xB0")); // UTF-8 degree sign
 }
 
 
