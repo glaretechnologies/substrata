@@ -16,12 +16,18 @@ Copyright Glare Technologies Limited 2021 -
 #include "WorldHandlers.h"
 #include "../server/ServerWorldState.h"
 #include "../shared/URLUtils.h"
+#include <graphics/BatchedMesh.h>
 #include <ConPrint.h>
 #include <Exception.h>
 #include <Lock.h>
 #include <Parser.h>
 #include <Escaping.h>
+#include <FileUtils.h>
+#include <StringUtils.h>
+#include <Timer.h>
 #include <algorithm>
+#include <map>
+#include <set>
 
 
 namespace AdminHandlers
@@ -34,7 +40,7 @@ std::string sharedAdminHeader(ServerAllWorldsState& world_state, const web::Requ
 
 	page_out += "<p><a href=\"/admin\">Main admin page</a> | <a href=\"/admin_users\">Users</a> | <a href=\"/admin_parcels\">Parcels</a> | ";
 	page_out += "<a href=\"/admin_parcel_auctions\">Parcel Auctions</a> | <a href=\"/admin_orders\">Orders</a> | <a href=\"/admin_sub_eth_transactions\">Eth Transactions</a> | <a href=\"/admin_map\">Map</a> | ";
-	page_out += "<a href=\"/admin_news_posts\">News Posts</a> | <a href=\"/admin_lod_chunks\">LOD Chunks</a> | <a href=\"/admin_worlds\">Worlds</a> | <a href=\"/admin_gear\">Gear</a> </p>";
+	page_out += "<a href=\"/admin_news_posts\">News Posts</a> | <a href=\"/admin_lod_chunks\">LOD Chunks</a> | <a href=\"/admin_worlds\">Worlds</a> | <a href=\"/admin_world_stats\">World Stats</a> | <a href=\"/admin_gear\">Gear</a> </p>";
 
 	return page_out;
 }
@@ -1023,12 +1029,260 @@ void renderAdminWorldsPage(ServerAllWorldsState& all_worlds_state, const web::Re
 			ServerWorldState* world_state = it->second.ptr();
 
 			page_out += "<div><a href=\"/world/" + URLUtils::URLEscapeWorldName(world_state->details.name) + "\">" + web::Escaping::HTMLEscape(world_state->details.name) + "</a>";
+			page_out += " (<a href=\"/admin_world_stats?world=" + web::Escaping::URLEscape(world_state->details.name) + "\">stats</a>)";
 			page_out += " &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; Created: " + world_state->details.created_time.dayAndTimeStringUTC();
 			if(!world_state->details.description.empty())
 				page_out += " &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;  description: <i>" + web::Escaping::HTMLEscape(world_state->details.description.substr(0, 200)) + "</i>";
 			page_out += "</div>\n";
 		}
 	} // End Lock scope
+
+	web::ResponseUtils::writeHTTPOKHeaderAndData(reply_info, page_out);
+}
+
+
+// Returns false if the resource for the URL is not present on disk.
+static bool getResourceFileInfo(ResourceManager& resource_manager, const std::string& URL, std::string& local_path_out, uint64& file_size_B_out)
+{
+	ResourceRef resource = resource_manager.getExistingResourceForURL(toURLString(URL));
+	if(resource.isNull() || !resource->isPresent())
+		return false;
+
+	local_path_out = resource_manager.getLocalAbsPathForResource(*resource);
+	try
+	{
+		file_size_B_out = FileUtils::getFileSize(local_path_out);
+		return true;
+	}
+	catch(glare::Exception&)
+	{
+		return false;
+	}
+}
+
+
+struct WorldStatsFileTotals
+{
+	WorldStatsFileTotals() : num_files(0), num_missing(0), total_size_B(0) {}
+
+	// Returns true if the resource file is present, in which case local_path_out is set to its path.
+	bool addFile(ResourceManager& resource_manager, const std::string& URL, std::string& local_path_out)
+	{
+		uint64 size_B;
+		if(getResourceFileInfo(resource_manager, URL, local_path_out, size_B))
+		{
+			num_files++;
+			total_size_B += size_B;
+			return true;
+		}
+		else
+		{
+			num_missing++;
+			return false;
+		}
+	}
+
+	void addFile(ResourceManager& resource_manager, const std::string& URL)
+	{
+		std::string local_path;
+		addFile(resource_manager, URL, local_path);
+	}
+
+	std::string toHTML() const
+	{
+		return toString(num_files) + " files, " + getNiceByteSize(total_size_B) + (num_missing > 0 ? (" (" + toString(num_missing) + " not present on server)") : std::string());
+	}
+
+	size_t num_files;
+	size_t num_missing;
+	uint64 total_size_B;
+};
+
+
+struct WorldStatsModelInfo
+{
+	std::string URL;
+	size_t num_obs_using;
+	size_t num_tris;
+};
+
+
+void renderAdminWorldStatsPage(ServerAllWorldsState& all_worlds_state, const web::RequestInfo& request, web::ReplyInfo& reply_info)
+{
+	if(!LoginHandlers::loggedInUserHasAdminPrivs(all_worlds_state, request))
+	{
+		web::ResponseUtils::writeHTTPOKHeaderAndData(reply_info, "Access denied sorry.");
+		return;
+	}
+
+	const std::string world_name = request.getURLParam("world").str(); // Empty string = root world.
+
+	Timer timer;
+
+	std::map<WorldObject::ObjectType, size_t> num_obs_per_type;
+	size_t num_obs = 0;
+	size_t num_ephemeral_obs = 0;
+	size_t num_materials = 0;
+	size_t num_texture_refs = 0;
+	uint64 compressed_voxels_size_B = 0;
+	std::map<std::string, size_t> model_url_num_obs; // Number of objects using each model URL.
+	std::set<std::string> texture_urls;
+	std::set<std::string> lightmap_urls;
+	std::set<std::string> audio_urls;
+	bool world_found = false;
+
+	{ // Lock scope
+		WorldStateLock lock(all_worlds_state.mutex);
+
+		auto world_res = all_worlds_state.world_states.find(world_name);
+		if(world_res != all_worlds_state.world_states.end())
+		{
+			world_found = true;
+			ServerWorldState* world_state = world_res->second.ptr();
+
+			ServerWorldState::ObjectMapType& objects = world_state->getObjects(lock);
+			for(auto it = objects.valuesBegin(); it != objects.valuesEnd(); ++it)
+			{
+				const WorldObject* ob = it.getValue().ptr();
+
+				if(ob->isEphemeralScriptCreated())
+				{
+					num_ephemeral_obs++;
+					continue;
+				}
+
+				num_obs++;
+				num_obs_per_type[ob->object_type]++;
+
+				if(!ob->model_url.empty())
+					model_url_num_obs[toStdString(ob->model_url)]++;
+
+				if(!ob->lightmap_url.empty())
+					lightmap_urls.insert(toStdString(ob->lightmap_url));
+
+				if(!ob->audio_source_url.empty())
+					audio_urls.insert(toStdString(ob->audio_source_url));
+
+				if(ob->getCompressedVoxels().nonNull())
+					compressed_voxels_size_B += ob->getCompressedVoxels()->size();
+
+				for(size_t i=0; i<ob->materials.size(); ++i)
+				{
+					const WorldMaterial* mat = ob->materials[i].ptr();
+					if(!mat)
+						continue;
+					num_materials++;
+
+					const URLString* mat_tex_urls[] = { &mat->colour_texture_url, &mat->emission_texture_url, &mat->normal_map_url, &mat->roughness.texture_url, &mat->metallic_fraction.texture_url, &mat->opacity.texture_url };
+					for(size_t z=0; z<staticArrayNumElems(mat_tex_urls); ++z)
+						if(!mat_tex_urls[z]->empty())
+						{
+							num_texture_refs++;
+							texture_urls.insert(toStdString(*mat_tex_urls[z]));
+						}
+				}
+			}
+		}
+	} // End Lock scope
+
+	const double lock_held_time = timer.elapsed();
+
+	std::string page_out = sharedAdminHeader(all_worlds_state, request);
+	page_out += "<h2>World stats: " + (world_name.empty() ? std::string("root world") : ("'" + web::Escaping::HTMLEscape(world_name) + "'")) + "</h2>\n";
+
+	if(!world_found)
+	{
+		page_out += "<p>No such world.</p>";
+		web::ResponseUtils::writeHTTPOKHeaderAndData(reply_info, page_out);
+		return;
+	}
+
+	// Read file sizes and mesh headers, without holding the world state lock.
+	ResourceManager& resource_manager = *all_worlds_state.resource_manager;
+
+	WorldStatsFileTotals mesh_totals, other_model_totals, texture_totals, lightmap_totals, audio_totals;
+	uint64 uncompressed_mesh_data_B = 0;
+	size_t unique_tris = 0;
+	size_t instanced_tris = 0;
+	size_t num_mesh_read_failures = 0;
+	std::vector<WorldStatsModelInfo> model_infos;
+	model_infos.reserve(model_url_num_obs.size());
+
+	for(auto it = model_url_num_obs.begin(); it != model_url_num_obs.end(); ++it)
+	{
+		const std::string& URL = it->first;
+		if(::hasExtension(URL, "bmesh"))
+		{
+			std::string local_path;
+			if(mesh_totals.addFile(resource_manager, URL, local_path))
+			{
+				try
+				{
+					const BatchedMesh::HeaderInfo info = BatchedMesh::readHeaderFromFile(local_path);
+					const size_t num_tris = info.num_indices / 3;
+					unique_tris += num_tris;
+					instanced_tris += num_tris * it->second;
+					uncompressed_mesh_data_B += info.index_data_size_B + info.vertex_data_size_B;
+
+					WorldStatsModelInfo model_info;
+					model_info.URL = URL;
+					model_info.num_obs_using = it->second;
+					model_info.num_tris = num_tris;
+					model_infos.push_back(model_info);
+				}
+				catch(glare::Exception&)
+				{
+					num_mesh_read_failures++;
+				}
+			}
+		}
+		else
+			other_model_totals.addFile(resource_manager, URL); // e.g. Gaussian splat .sog files
+	}
+
+	for(auto it = texture_urls.begin(); it != texture_urls.end(); ++it)
+		texture_totals.addFile(resource_manager, *it);
+	for(auto it = lightmap_urls.begin(); it != lightmap_urls.end(); ++it)
+		lightmap_totals.addFile(resource_manager, *it);
+	for(auto it = audio_urls.begin(); it != audio_urls.end(); ++it)
+		audio_totals.addFile(resource_manager, *it);
+
+	page_out += "<h3>Objects</h3>\n";
+	page_out += "<p>" + toString(num_obs) + " objects" + (num_ephemeral_obs > 0 ? (" (plus " + toString(num_ephemeral_obs) + " ephemeral script-created objects, not counted below)") : std::string()) + "</p>\n";
+	page_out += "<ul>\n";
+	for(auto it = num_obs_per_type.begin(); it != num_obs_per_type.end(); ++it)
+		page_out += "<li>" + web::Escaping::HTMLEscape(WorldObject::objectTypeString(it->first)) + ": " + toString(it->second) + "</li>\n";
+	page_out += "</ul>\n";
+	page_out += "<p>Materials: " + toString(num_materials) + ", texture references: " + toString(num_texture_refs) + "</p>\n";
+	page_out += "<p>Compressed voxel data: " + getNiceByteSize(compressed_voxels_size_B) + "</p>\n";
+
+	page_out += "<h3>Meshes (original, unoptimised)</h3>\n";
+	page_out += "<p>Unique meshes: " + mesh_totals.toHTML() + "</p>\n";
+	page_out += "<p>Uncompressed mesh data (index + vertex): " + getNiceByteSize(uncompressed_mesh_data_B) + "</p>\n";
+	page_out += "<p>Triangles in unique meshes: " + uInt64ToStringCommaSeparated(unique_tris) + "</p>\n";
+	page_out += "<p>Triangles summed over all objects (instanced): " + uInt64ToStringCommaSeparated(instanced_tris) + "</p>\n";
+	if(num_mesh_read_failures > 0)
+		page_out += "<p>Meshes that failed to read: " + toString(num_mesh_read_failures) + "</p>\n";
+	page_out += "<p>Other models (e.g. splats): " + other_model_totals.toHTML() + "</p>\n";
+
+	page_out += "<h3>Other resources</h3>\n";
+	page_out += "<p>Unique textures (as uploaded, base level): " + texture_totals.toHTML() + "</p>\n";
+	page_out += "<p>Unique lightmaps (base level): " + lightmap_totals.toHTML() + "</p>\n";
+	page_out += "<p>Unique audio: " + audio_totals.toHTML() + "</p>\n";
+
+	// List the models with the most triangles summed over the objects using them.
+	std::sort(model_infos.begin(), model_infos.end(), [](const WorldStatsModelInfo& a, const WorldStatsModelInfo& b) { return a.num_tris * a.num_obs_using > b.num_tris * b.num_obs_using; });
+
+	page_out += "<h3>Models with most instanced triangles</h3>\n";
+	page_out += "<table><tr><th>model URL</th><th>triangles</th><th>objects using</th><th>instanced triangles</th></tr>\n";
+	for(size_t i=0; i<myMin<size_t>(model_infos.size(), 30); ++i)
+	{
+		const WorldStatsModelInfo& info = model_infos[i];
+		page_out += "<tr><td>" + web::Escaping::HTMLEscape(info.URL) + "</td><td>" + toString(info.num_tris) + "</td><td>" + toString(info.num_obs_using) + "</td><td>" + toString(info.num_tris * info.num_obs_using) + "</td></tr>\n";
+	}
+	page_out += "</table>\n";
+
+	page_out += "<p>Computed in " + doubleToStringNSigFigs(timer.elapsed(), 3) + " s (world lock held for " + doubleToStringNSigFigs(lock_held_time, 3) + " s)</p>\n";
 
 	web::ResponseUtils::writeHTTPOKHeaderAndData(reply_info, page_out);
 }

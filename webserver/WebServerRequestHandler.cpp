@@ -581,6 +581,10 @@ void WebServerRequestHandler::handleRequest(const web::RequestInfo& request, web
 		{
 			AdminHandlers::renderAdminWorldsPage(*this->world_state, request, reply_info);
 		}
+		else if(request.path == "/admin_world_stats")
+		{
+			AdminHandlers::renderAdminWorldStatsPage(*this->world_state, request, reply_info);
+		}
 		else if(request.path == "/admin_gear")
 		{
 			AdminHandlers::renderAdminGearPage(*this->world_state, request, reply_info);
