@@ -64,8 +64,8 @@ static const float carve_max_intensity = 8.f; // Spray is at its strongest from 
 
 // Sounds.  The glide and landing sounds are made by scripts/generate_snowboard_sounds.py.  See resources/sounds/sound_credits.txt for the carve loop.
 static const float glide_volume = 0.4f; // Volume of a flat board sliding at glide_full_volume_speed or faster.
-static const float scrape_volume = 3.0f; // Volume of the edge scraping at full intensity.
-static const float landing_volume = 1.0f; // Volume of a landing at landing_full_volume_speed or faster.
+static const float scrape_volume = 2.5f; // Volume of the edge scraping at full intensity.
+static const float landing_volume = 2.0f; // Volume of a landing at landing_full_volume_speed or faster.
 static const float glide_full_volume_speed = 15.f; // m/s
 static const float landing_min_speed = 0.7f; // m/s, into the ground.  No sound for softer landings.
 static const float landing_full_volume_speed = 7.f; // m/s, into the ground.
