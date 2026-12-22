@@ -53,7 +53,7 @@ void TerrainDecalManager::clearDecals()
 {
 	for(size_t i=0; i<foam_decals.size(); ++i)
 	{
-		opengl_engine->addObject(foam_decals[i].decal_ob);
+		opengl_engine->removeObject(foam_decals[i].decal_ob);
 	}
 	foam_decals.clear();
 }
