@@ -7,10 +7,12 @@ Copyright Glare Technologies Limited 2026 -
 
 
 #include "VehiclePhysics.h"
-#include <maths/PCG32.h>
 #include <Jolt/Physics/Vehicle/VehicleConstraint.h>
 struct GLObject;
-class ParticleManager;
+class OpenGLEngine;
+class ParticleEmitter;
+class SnowTrackMap;
+namespace glare { class AudioEngine; class AudioSource; }
 
 
 /*=====================================================================
@@ -28,7 +30,9 @@ class SnowboardPhysics final : public VehiclePhysics
 public:
 	GLARE_ALIGNED_16_NEW_DELETE
 
-	SnowboardPhysics(WorldObject* object, Reference<Scripting::SnowboardScriptSettings> settings, PhysicsWorld& world, ParticleManager* particle_manager);
+	// opengl_engine, snow_track_map and audio_engine may be null.
+	SnowboardPhysics(WorldObject* object, Reference<Scripting::SnowboardScriptSettings> settings, PhysicsWorld& world, OpenGLEngine* opengl_engine, SnowTrackMap* snow_track_map,
+		glare::AudioEngine* audio_engine, const std::string& base_dir_path);
 	~SnowboardPhysics();
 
 	WorldObject* getControlledObject() override { return object; }
@@ -63,6 +67,11 @@ public:
 	void setDebugVisEnabled(bool enabled, OpenGLEngine& opengl_engine) override;
 	void updateDebugVisObjects() override;
 
+	void updateDopplerEffect(const Vec4f& listener_linear_vel, const Vec4f& listener_pos) override;
+
+	float getWindSoundMinSpeed() const override { return 5.f; }
+	float getWindSoundMaxSpeed() const override { return 50.f; }
+
 	std::string getUIInfoMsg() override;
 
 	static void test();
@@ -71,9 +80,17 @@ private:
 	void setSuspensionEnabled(bool enabled);
 	void updateTorsoSpring(const Matrix4f& seat_to_world, const Vec4f& board_vel, float dt);
 	void removeVisualisationObs();
-	void emitCarveParticles(const Matrix4f& board_to_world, const Vec4f& normal, const Vec4f& tangent_right, const Vec4f& relative_vel, float edge, float dt);
+	void emitCarveParticles(const Matrix4f& board_to_world, const Vec4f& normal, const Vec4f& tangent_right, const Vec4f& tangent_vel, float carve_intensity);
+	void stopCarveParticles();
+	void addSnowTrack(const Matrix4f& board_to_world, const Vec4f& normal, float edge);
+	void addSlideAudioSource();
+	void removeSlideAudioSource();
+	void updateSlideSound(const Matrix4f& board_to_world, float target_glide_level, float target_scrape_level, float speed, float dt);
+	void updateExitSoundFade(PhysicsWorld& world, float dt);
+	void playLandingSound(const Matrix4f& board_to_world, float impact_speed);
+	Vec4f getSoundPos(const Matrix4f& board_to_world) const;
 
-	OpenGLEngine* m_opengl_engine;
+	OpenGLEngine* m_opengl_engine; // May be null.
 	bool show_debug_vis_obs;
 	Reference<GLObject> foot_point_gl_obs[2];
 	Reference<GLObject> collision_aabb_gl_ob;
@@ -88,9 +105,17 @@ private:
 	Vec4f last_board_vel;
 	bool have_last_board_vel;
 
-	ParticleManager* particle_manager; // May be null.
-	PCG32 rng;
-	float carve_particles_to_emit; // Fractional particle count carried between updates.
+	Reference<ParticleEmitter> carve_emitter; // Spray from the edge of the board.  Null if the board is not being ridden.  Not emitting anything unless carving or skidding.
+	SnowTrackMap* snow_track_map; // May be null.
+	Vec4f last_track_a_ws, last_track_b_ws; // Ends of the last track segment added, valid if have_last_track is true.
+	bool have_last_track;
+	glare::AudioEngine* audio_engine; // May be null.
+	std::string sounds_dir;
+	Reference<glare::AudioSource> slide_audio_source; // Mixes the glide loop and the scrape loop.  Null if the board is not being ridden and the sound has faded out, or the sounds could not be loaded.
+	float cur_glide_level, cur_scrape_level; // Smoothed volumes of the two loops, in [0, 1].
+	float exit_glide_level, exit_scrape_level; // Volumes of the two loops when the rider left the board.
+	float exit_fade_time_remaining; // s.  Time until the sound has faded out, after the rider has left the board.
+	Vec4f last_air_vel; // Velocity in the last update in which the board was not grounded.
 	Vec4f board_bottom_centre_bs; // Centre of the hull's underside, in board space.
 	float board_half_width; // Half extent along board-space X.
 	float board_half_length; // Half extent along board-space Y.

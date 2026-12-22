@@ -78,6 +78,12 @@ public:
 
 	virtual void updateDopplerEffect(const Vec4f& listener_linear_vel, const Vec4f& listener_pos) {}
 
+	// Wind sound for people in the vehicle: silent below the min speed, and at full volume from the max speed up.  In m/s.
+	static constexpr float DEFAULT_WIND_SOUND_MIN_SPEED = 20.f;
+	static constexpr float DEFAULT_WIND_SOUND_MAX_SPEED = 86.7f;
+	virtual float getWindSoundMinSpeed() const { return DEFAULT_WIND_SOUND_MIN_SPEED; }
+	virtual float getWindSoundMaxSpeed() const { return DEFAULT_WIND_SOUND_MAX_SPEED; }
+
 	virtual std::string getUIInfoMsg() { return std::string(); }
 
 	uint32 last_physics_input_bitflags;

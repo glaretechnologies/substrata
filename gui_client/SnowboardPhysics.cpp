@@ -7,10 +7,14 @@ Copyright Glare Technologies Limited 2026 -
 
 
 #include "AvatarGraphics.h"
-#include "ParticleManager.h"
+#include "SnowTrackMap.h"
 #include "PhysicsWorld.h"
 #include "JoltUtils.h"
+#include "../audio/AudioEngine.h"
 #include <opengl/OpenGLEngine.h>
+#include <opengl/ParticleRenderer.h>
+#include <utils/ConPrint.h>
+#include <utils/Lock.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
@@ -53,13 +57,29 @@ static const float arm_swing_min[3] = { -0.7f, -0.7f, -0.3f }; // rad
 static const float arm_swing_max[3] = {  0.7f,  0.7f,  0.9f }; // rad
 static const float forearm_swing_fraction = 0.5f; // Forearm swing relative to the upper arm, as a fraction of the upper arm swing.
 
+// Spray from the edge of the board.
+static const int carve_num_particles = 8192; // Max emission rate is about this / the mean particle life.
+static const float carve_min_intensity = 1.f; // Roughly m/s of scraping at the edge.  No spray below this.
+static const float carve_max_intensity = 8.f; // Spray is at its strongest from here up.
 
-SnowboardPhysics::SnowboardPhysics(WorldObject* object_, Reference<Scripting::SnowboardScriptSettings> settings_, PhysicsWorld& world, ParticleManager* particle_manager_)
-:	particle_manager(particle_manager_), object(object_), settings(settings_), physics_world(&world), body_id(object_->physics_object->jolt_body_id)
+// Sounds.  The glide and landing sounds are made by scripts/generate_snowboard_sounds.py.  See resources/sounds/sound_credits.txt for the carve loop.
+static const float glide_volume = 0.4f; // Volume of a flat board sliding at glide_full_volume_speed or faster.
+static const float scrape_volume = 3.0f; // Volume of the edge scraping at full intensity.
+static const float landing_volume = 1.0f; // Volume of a landing at landing_full_volume_speed or faster.
+static const float glide_full_volume_speed = 15.f; // m/s
+static const float landing_min_speed = 0.7f; // m/s, into the ground.  No sound for softer landings.
+static const float landing_full_volume_speed = 7.f; // m/s, into the ground.
+static const float slide_sound_time_constant = 0.05f; // s.  Smooths changes in the volume of the sliding sounds.
+static const float exit_sound_fade_time = 2.f; // s.  The sliding sounds fade out over this time after the rider leaves the board.
+
+
+SnowboardPhysics::SnowboardPhysics(WorldObject* object_, Reference<Scripting::SnowboardScriptSettings> settings_, PhysicsWorld& world, OpenGLEngine* opengl_engine_, SnowTrackMap* snow_track_map_,
+	glare::AudioEngine* audio_engine_, const std::string& base_dir_path)
+:	m_opengl_engine(opengl_engine_), snow_track_map(snow_track_map_), have_last_track(false), audio_engine(audio_engine_), cur_glide_level(0), cur_scrape_level(0), exit_glide_level(0), exit_scrape_level(0), exit_fade_time_remaining(0), last_air_vel(0,0,0,0), object(object_), settings(settings_), physics_world(&world), body_id(object_->physics_object->jolt_body_id)
 {
-	m_opengl_engine = nullptr;
 	show_debug_vis_obs = false;
-	carve_particles_to_emit = 0;
+
+	sounds_dir = base_dir_path + "/data/resources/sounds";
 	occupied = false;
 	jump_was_down = false;
 	jump_charge_time = 0;
@@ -187,6 +207,9 @@ SnowboardPhysics::SnowboardPhysics(WorldObject* object_, Reference<Scripting::Sn
 SnowboardPhysics::~SnowboardPhysics()
 {
 	removeVisualisationObs();
+	if(m_opengl_engine)
+		m_opengl_engine->getParticleRenderer().removeEmitter(carve_emitter); // Does nothing if carve_emitter is null.
+	removeSlideAudioSource();
 	setSuspensionEnabled(false);
 	vehicle_constraint = nullptr;
 }
@@ -263,11 +286,41 @@ void SnowboardPhysics::userEnteredVehicle(int seat_index)
 	time_since_landing = landing_hold_window;
 	arm_swing = arm_swing_vel = Vec4f(0,0,0,0);
 	have_last_board_vel = false;
+
+	if(m_opengl_engine && (carve_emitter.isNull() || carve_emitter->removed))
+	{
+		// Position, velocity and colours are set in emitCarveParticles().
+		ParticleEmitterSettings emitter_settings;
+		emitter_settings.num_particles = carve_num_particles;
+		emitter_settings.emission_frac = 0;
+		emitter_settings.emit_radius = 0.03f;
+		emitter_settings.drag = 1.f;
+		emitter_settings.min_life = 0.4f;
+		emitter_settings.max_life = 1.4f;
+		emitter_settings.start_radius = 0.015f;
+		emitter_settings.end_radius = 0.04f;
+		emitter_settings.start_alpha = 1.f;
+		emitter_settings.end_alpha = 0.2f;
+		emitter_settings.start_emission = emitter_settings.end_emission = Colour3f(0.f);
+		carve_emitter = m_opengl_engine->getParticleRenderer().addEmitter(emitter_settings);
+	}
+
+	addSlideAudioSource();
 }
 
 
 void SnowboardPhysics::userExitedVehicle(int old_seat_index)
 {
+	// Controllers are kept after the rider leaves, so free the emitter and audio source, which use processing time even when idle.
+	if(m_opengl_engine)
+		m_opengl_engine->getParticleRenderer().finishEmitter(carve_emitter); // Lets spray that is in the air finish.
+	carve_emitter = nullptr;
+
+	// Start fading out the sliding sounds.  updateExitSoundFade() removes the audio source at the end of the fade.
+	exit_glide_level = cur_glide_level;
+	exit_scrape_level = cur_scrape_level;
+	exit_fade_time_remaining = exit_sound_fade_time;
+
 	occupied = false;
 	setSuspensionEnabled(false);
 	righting_time = 0;
@@ -279,7 +332,13 @@ void SnowboardPhysics::userExitedVehicle(int old_seat_index)
 
 VehiclePhysicsUpdateEvents SnowboardPhysics::update(PhysicsWorld& world, const PlayerPhysicsInput& input, float dt)
 {
-	if(dt <= 0 || !isFinite(dt) || (!occupied && righting_time <= 0))
+	if(dt <= 0 || !isFinite(dt))
+		return VehiclePhysicsUpdateEvents();
+
+	if(!occupied)
+		updateExitSoundFade(world, dt);
+
+	if(!occupied && righting_time <= 0)
 		return VehiclePhysicsUpdateEvents();
 	JPH::BodyInterface& bodies = world.physics_system->GetBodyInterface();
 	const Matrix4f board_to_world = getBodyTransform(world) * object->vehicle_script->getZUpToModelSpaceTransform();
@@ -351,11 +410,20 @@ VehiclePhysicsUpdateEvents SnowboardPhysics::update(PhysicsWorld& world, const P
 	if(grounded)
 	{
 		if(air_time >= landing_min_air_time)
+		{
 			time_since_landing = 0; // Just landed.
+			if(occupied)
+				playLandingSound(board_to_world, /*impact_speed=*/-dot(last_air_vel - ground_velocity / support_impulse, normalise(normal_sum)));
+		}
 		air_time = 0;
 	}
 	else
+	{
 		air_time += dt;
+		last_air_vel = vel;
+		have_last_track = false; // Don't join the track across jumps.
+		stopCarveParticles();
+	}
 	time_since_landing += dt;
 	if(grounded)
 	{
@@ -424,6 +492,9 @@ VehiclePhysicsUpdateEvents SnowboardPhysics::update(PhysicsWorld& world, const P
 		crouch += (target_crouch - crouch) * blend;
 	jump_extend_time = myMax(0.f, jump_extend_time - dt);
 
+	float target_glide_level = 0; // Volumes of the sliding sounds.  Silent in the air.
+	float target_scrape_level = 0;
+
 	if(occupied || righting_time > 0)
 	{
 		bodies.ActivateBody(body_id);
@@ -482,7 +553,21 @@ VehiclePhysicsUpdateEvents SnowboardPhysics::update(PhysicsWorld& world, const P
 			}
 
 			if(occupied)
-				emitCarveParticles(board_to_world, normal, tangent_right, relative_vel, edge, dt);
+			{
+				// Roughly m/s of scraping at the edge.
+				const float carve_intensity = myMin(carve_max_intensity, edge * tangent_vel_len * 0.5f + std::fabs(dot(tangent_vel, tangent_right)));
+
+				emitCarveParticles(board_to_world, normal, tangent_right, tangent_vel, carve_intensity);
+				addSnowTrack(board_to_world, normal, edge);
+
+				const float braking_scrape = braking ? (0.6f * myMin(1.f, tangent_vel_len / 6.f)) : 0.f;
+				target_scrape_level = myMax(carve_intensity / carve_max_intensity, braking_scrape);
+				target_glide_level = std::sqrt(myMin(1.f, tangent_vel_len / glide_full_volume_speed)) * (1 - 0.5f * target_scrape_level); // Less of the base is on the snow when on edge.
+				if(tangent_vel_len < 0.3f)
+					target_glide_level = target_scrape_level = 0; // Ignore small movements of a board at rest.
+			}
+			else
+				have_last_track = false;
 		}
 
 
@@ -528,6 +613,9 @@ VehiclePhysicsUpdateEvents SnowboardPhysics::update(PhysicsWorld& world, const P
 			rendered_vel -= object->physics_object->smooth_translation * PhysicsObject::SMOOTHING_DECAY_RATE;
 		updateTorsoSpring(getSeatToWorldTransformNoScale(world, 0, /*smoothed=*/true), rendered_vel, dt);
 	}
+
+	if(occupied) // Otherwise updateExitSoundFade() controls the sound.
+		updateSlideSound(board_to_world, target_glide_level, target_scrape_level, speed, dt);
 
 	righting_time = myMax(0.0f, righting_time - dt);
 	if(jump_released)
@@ -614,54 +702,232 @@ void SnowboardPhysics::updateTorsoSpring(const Matrix4f& seat_to_world, const Ve
 }
 
 
-// Kick up dust from the lower (contact) edge while carving or skidding sideways.
-void SnowboardPhysics::emitCarveParticles(const Matrix4f& board_to_world, const Vec4f& normal, const Vec4f& tangent_right, const Vec4f& relative_vel, float edge, float dt)
+// Press down the snow under the board.  A flat board leaves a wide, shallow track, and a board on its edge leaves a narrow, deeper one along that edge.
+void SnowboardPhysics::addSnowTrack(const Matrix4f& board_to_world, const Vec4f& normal, float edge)
 {
-	if(!particle_manager)
+	if(!snow_track_map)
 		return;
 
-	const Vec4f tangent_vel = relative_vel - normal * dot(relative_vel, normal); // Velocity relative to the ground, projected onto the ground plane.
-	const float slide_speed = std::fabs(dot(tangent_vel, tangent_right));
-	const float intensity = myMin(8.f, edge * tangent_vel.length() * 0.5f + slide_speed); // Roughly m/s of scraping at the edge.
-	if(intensity < 1.f)
+	const Vec4f board_right = board_to_world * Vec4f(1,0,0,0);
+	const float edge_side = (dot(board_right, normal) < 0) ? 1.f : -1.f; // Board-space X sign of the lower edge.
+
+	const float edge_frac = Maths::smoothStep(0.1f, 0.5f, myClamp(edge, 0.1f, 0.5f)); // 0 = board flat on the snow, 1 = just the edge in the snow.
+	const float edge_half_width = myMin(0.04f, board_half_width);
+	const float half_width = board_half_width + (edge_half_width - board_half_width) * edge_frac;
+	const float depth = 0.03f + 0.04f * edge_frac; // metres
+
+	// Get the ends of the axis of the capsule-shaped contact area.
+	const float x = edge_side * (board_half_width - half_width);
+	const float y = myMax(0.f, board_half_length - half_width);
+	const Vec4f a = board_to_world * (board_bottom_centre_bs + Vec4f(x, -y, 0, 0));
+	const Vec4f b = board_to_world * (board_bottom_centre_bs + Vec4f(x,  y, 0, 0));
+
+	// Add intermediate segments between the last position and this one, so that there are no gaps when moving fast or skidding sideways.
+	int num_steps = 1;
+	if(have_last_track)
 	{
-		carve_particles_to_emit = 0;
+		const float max_movement = myMax((a - last_track_a_ws).length(), (b - last_track_b_ws).length());
+		if(max_movement < 0.001f)
+			return; // Board is not moving, so the track is already there.
+		if(max_movement < 3.f) // Don't join the track across teleports.
+			num_steps = myClamp((int)std::ceil(max_movement / half_width), 1, 32);
+	}
+
+	for(int i=1; i<=num_steps; ++i)
+	{
+		const float t = (float)i / num_steps;
+		if(num_steps == 1)
+			snow_track_map->addCapsuleTrack(a, b, half_width, depth);
+		else
+			snow_track_map->addCapsuleTrack(last_track_a_ws + (a - last_track_a_ws) * t, last_track_b_ws + (b - last_track_b_ws) * t, half_width, depth);
+	}
+
+	last_track_a_ws = a;
+	last_track_b_ws = b;
+	have_last_track = true;
+}
+
+
+// Stops emitting spray.  Particles that are already in the air are not affected.
+void SnowboardPhysics::stopCarveParticles()
+{
+	if(carve_emitter.nonNull() && (carve_emitter->settings.emission_frac > 0))
+	{
+		ParticleEmitterSettings emitter_settings = carve_emitter->settings;
+		emitter_settings.emission_frac = 0;
+		m_opengl_engine->getParticleRenderer().updateEmitter(*carve_emitter, emitter_settings);
+	}
+}
+
+
+// Kick up snow or dirt from the lower (contact) edge while carving or skidding sideways.
+void SnowboardPhysics::emitCarveParticles(const Matrix4f& board_to_world, const Vec4f& normal, const Vec4f& tangent_right, const Vec4f& tangent_vel, float carve_intensity)
+{
+	if(carve_emitter.isNull())
+		return;
+
+	if(carve_intensity <= carve_min_intensity)
+	{
+		stopCarveParticles();
 		return;
 	}
-	carve_particles_to_emit += (intensity - 1.f) * 60.f * dt; // Up to ~210 particles/s.
 
 	const Vec4f board_right = board_to_world * Vec4f(1,0,0,0);
 	const float edge_side = (dot(board_right, normal) < 0) ? 1.f : -1.f; // Board-space X sign of the lower edge.
 	const Vec4f outwards = tangent_right * -edge_side; // Away from the contact edge, to the outside of the turn.
 
-	while(carve_particles_to_emit >= 1.f)
+	ParticleEmitterSettings emitter_settings = carve_emitter->settings;
+	emitter_settings.emission_frac = (carve_intensity - carve_min_intensity) / (carve_max_intensity - carve_min_intensity);
+
+	// Emit from along the edge, mostly from the rear: from 0.9 of the way to the tail, to 0.5 of the way to the nose.
+	emitter_settings.emitter_pos_ws = board_to_world * (board_bottom_centre_bs + Vec4f(edge_side * board_half_width, forward_direction * -0.2f * board_half_length, 0, 0)) + normal * 0.03f;
+	emitter_settings.emit_half_axis_ws = board_to_world * Vec4f(0, 0.7f * board_half_length, 0, 0);
+
+	// The edge ploughs material along with it, so spray leaves at about the board's velocity
+	// and continues straight on as the board turns inwards, fanning forwards and outwards.
+	emitter_settings.initial_vel_ws = tangent_vel * 0.95f + outwards * (carve_intensity * 0.6f) + normal * (carve_intensity * 0.25f);
+	emitter_settings.vel_spread = 0.3f + carve_intensity * 0.12f;
+
+	const bool snow = m_opengl_engine->isSnowDrawnInScene(*m_opengl_engine->getCurrentScene());
+	emitter_settings.start_albedo = emitter_settings.end_albedo = snow ? Colour3f(0.85f) : Colour3f(0.62f, 0.54f, 0.44f); // Snow, or light dirt, to contrast with the ground.
+
+	m_opengl_engine->getParticleRenderer().updateEmitter(*carve_emitter, emitter_settings);
+}
+
+
+// Position to play the board's sounds from: a little above the board, so that bumps in the ground don't occlude the sound.
+Vec4f SnowboardPhysics::getSoundPos(const Matrix4f& board_to_world) const
+{
+	return board_to_world * board_bottom_centre_bs + Vec4f(0, 0, 0.3f, 0);
+}
+
+
+void SnowboardPhysics::addSlideAudioSource()
+{
+	if(!audio_engine || slide_audio_source.nonNull())
+		return;
+
+	cur_glide_level = cur_scrape_level = 0;
+	try
 	{
-		carve_particles_to_emit -= 1.f;
+		Reference<glare::AudioSource> source = new glare::AudioSource();
+		source->type = glare::AudioSource::SourceType_Streaming;
+		source->pos = object->getCentroidWS();
+		source->debugname = "snowboard";
+		source->occlusion_ignore_body_id = body_id.GetIndexAndSequenceNumber(); // The board shouldn't occlude its own sound.
+		source->volume = 0.f;
+		source->mix_sources.resize(2);
+		source->mix_sources[0].soundfile = audio_engine->getOrLoadSoundFile(sounds_dir + "/snowboard_glide_loop.mp3");
+		source->mix_sources[1].soundfile = audio_engine->getOrLoadSoundFile(sounds_dir + "/snowboard_carve_loop.mp3");
+		source->mix_sources[0].mix_factor = source->mix_sources[1].mix_factor = 0.f;
+		source->sampling_rate = 44100;
 
-		const float along = forward_direction * (-0.9f + 1.4f * rng.unitRandom()); // Mostly from the rear of the edge.
-		const float kick = 0.5f + rng.unitRandom();
-
-		Particle particle;
-		particle.pos = board_to_world * (board_bottom_centre_bs + Vec4f(edge_side * board_half_width, along * board_half_length, 0, 0)) + normal * 0.03f;
-		// The edge ploughs material along with it, so spray leaves at about the board's velocity
-		// and continues straight on as the board turns inwards, fanning forwards and outwards.
-		particle.vel = tangent_vel * (0.8f + 0.3f * rng.unitRandom()) +
-			outwards * (intensity * 0.6f * kick) +
-			normal * (intensity * 0.25f * kick) +
-			Vec4f(-0.5f + rng.unitRandom(), -0.5f + rng.unitRandom(), 0, 0);
-		// Drag decel is about 0.13 * v^2 m/s^2, so particles carry a few metres before slowing,
-		// rather than hitting the particle manager's 10 m/s^2 drag cap immediately.
-		particle.mass = 1.0e-3f;
-		particle.area = 4.0e-4f;
-		particle.colour = Colour3f(0.62f, 0.54f, 0.44f); // Light dirt, to contrast with the ground.
-		particle.cur_opacity = 0.95f;
-		particle.dopacity_dt = -0.2f;
-		particle.particle_type = Particle::ParticleType_Smoke;
-		particle.width = 0.06f + 0.04f * rng.unitRandom();
-		particle.dwidth_dt = 0.1f;
-		particle.theta = rng.unitRandom() * Maths::get2Pi<float>();
-		particle_manager->addParticle(particle);
+		audio_engine->addSource(source);
+		slide_audio_source = source;
 	}
+	catch(glare::Exception& e)
+	{
+		conPrint("Error loading snowboard sounds: " + e.what());
+	}
+}
+
+
+void SnowboardPhysics::removeSlideAudioSource()
+{
+	if(slide_audio_source)
+	{
+		audio_engine->removeSource(slide_audio_source);
+		slide_audio_source = nullptr;
+	}
+}
+
+
+void SnowboardPhysics::updateSlideSound(const Matrix4f& board_to_world, float target_glide_level, float target_scrape_level, float speed, float dt)
+{
+	if(slide_audio_source.isNull())
+		return;
+
+	const float blend = 1 - std::exp(-dt / slide_sound_time_constant);
+	cur_glide_level  += (target_glide_level  - cur_glide_level)  * blend;
+	cur_scrape_level += (target_scrape_level - cur_scrape_level) * blend;
+
+	// Set mix parameters.  Actual mixing is done in the audio thread.
+	{
+		Lock lock(audio_engine->mutex);
+
+		// The source sampling rate matches the sound files, so source_delta is just the pitch shift factor.  Sliding faster sounds brighter.
+		const float pitch_factor = 0.75f + 0.5f * myMin(1.f, speed / 25.f);
+		slide_audio_source->mix_sources[0].source_delta = slide_audio_source->doppler_factor * pitch_factor;
+		slide_audio_source->mix_sources[1].source_delta = slide_audio_source->doppler_factor * pitch_factor;
+		slide_audio_source->mix_sources[0].mix_factor = cur_glide_level * glide_volume;
+		slide_audio_source->mix_sources[1].mix_factor = cur_scrape_level * scrape_volume;
+	}
+
+	slide_audio_source->volume = 1;
+	audio_engine->sourceVolumeUpdated(*slide_audio_source);
+
+	slide_audio_source->pos = getSoundPos(board_to_world);
+	audio_engine->sourcePositionUpdated(*slide_audio_source);
+}
+
+
+// Fades out the sliding sounds after the rider has left the board, then removes the audio source.
+void SnowboardPhysics::updateExitSoundFade(PhysicsWorld& world, float dt)
+{
+	if(slide_audio_source.isNull())
+		return;
+
+	exit_fade_time_remaining -= dt;
+	if(exit_fade_time_remaining <= 0)
+	{
+		removeSlideAudioSource();
+		return;
+	}
+
+	const float gain = Maths::square(exit_fade_time_remaining / exit_sound_fade_time); // Squared, since a linear fade sounds like it drops off suddenly at the end.
+	const Matrix4f board_to_world = getBodyTransform(world) * object->vehicle_script->getZUpToModelSpaceTransform();
+	updateSlideSound(board_to_world, exit_glide_level * gain, exit_scrape_level * gain, getLinearVel(world).length(), dt);
+}
+
+
+// impact_speed is the speed into the ground, in m/s.
+void SnowboardPhysics::playLandingSound(const Matrix4f& board_to_world, float impact_speed)
+{
+	if(!audio_engine || !(impact_speed >= landing_min_speed))
+		return;
+
+	const Vec4f pos = getSoundPos(board_to_world);
+	if(!pos.isFinite())
+		return;
+
+	try
+	{
+		glare::SoundFileRef sound = audio_engine->getOrLoadSoundFile(sounds_dir + "/snowboard_land.mp3");
+
+		glare::AudioSourceRef source = new glare::AudioSource();
+		source->type = glare::AudioSource::SourceType_NonStreaming;
+		source->sampling_rate = sound->sample_rate;
+		source->shared_buffer = sound->buf;
+		source->paused = false;
+		source->looping = false;
+		source->remove_on_finish = true;
+		source->occlusion_ignore_body_id = body_id.GetIndexAndSequenceNumber();
+		source->volume = landing_volume * myMin(1.f, impact_speed / landing_full_volume_speed);
+		source->pos = pos;
+		source->debugname = "snowboard landing";
+		audio_engine->addSource(source);
+	}
+	catch(glare::Exception& e)
+	{
+		conPrint("Error playing snowboard landing sound: " + e.what());
+	}
+}
+
+
+void SnowboardPhysics::updateDopplerEffect(const Vec4f& listener_linear_vel, const Vec4f& listener_pos)
+{
+	if(slide_audio_source)
+		slide_audio_source->updateDopplerEffectFactor(getLinearVel(*physics_world), listener_linear_vel, listener_pos);
 }
 
 
@@ -891,7 +1157,7 @@ void SnowboardPhysics::test()
 		const JPH::RefConst<JPH::Shape> old_shape = bodies.GetShape(physics_ob.jolt_body_id);
 		const float old_friction = bodies.GetFriction(physics_ob.jolt_body_id);
 		{
-			SnowboardPhysics controller(object.ptr(), settings, world, /*particle_manager=*/nullptr);
+			SnowboardPhysics controller(object.ptr(), settings, world, /*opengl_engine=*/nullptr, /*snow_track_map=*/nullptr, /*audio_engine=*/nullptr, /*base_dir_path=*/"");
 			controller.userEnteredVehicle(0);
 			testAssert(bodies.GetObjectLayer(physics_ob.jolt_body_id) == Layers::MOVING);
 			testAssert(bodies.GetShape(physics_ob.jolt_body_id).GetPtr() == controller.raised_riding_shape.GetPtr());

@@ -80,6 +80,7 @@ TerrainScattering::TerrainScattering()
 	tree_ob_chunks.resize(TREE_OB_CHUNK_GRID_RES, TREE_OB_CHUNK_GRID_RES);
 	last_ob_centre_i = Vec2i(0, 0);
 	any_tree_ob_chunk_invalidated = false;
+	grid_scatter_obs_added = false;
 
 	for(int y=0; y<TREE_OB_CHUNK_GRID_RES; ++y)
 	for(int x=0; x<TREE_OB_CHUNK_GRID_RES; ++x)
@@ -310,17 +311,7 @@ void TerrainScattering::shutdown()
 	}
 
 	//-------------- Remove from grid_scatters ---------------
-	for(size_t i=0; i<grid_scatters.size(); ++i)
-	{
-		Reference<GridScatter> scatter = grid_scatters[i];
-		for(size_t y=0; y<scatter->chunks.getHeight(); ++y)
-		for(size_t x=0; x<scatter->chunks.getWidth() ; ++x)
-		{
-			GridScatterChunk& chunk = scatter->chunks.elem(x, y);
-			if(chunk.imposters_gl_ob.nonNull())
-				opengl_engine->removeObject(chunk.imposters_gl_ob);
-		}
-	}
+	removeGridScatterObjects();
 
 	//-------------- Cancel any in-flight detail mask map readbacks ---------------
 	for(int i=0; i<DETAIL_MASK_MAP_SECTION_RES*DETAIL_MASK_MAP_SECTION_RES; ++i)
@@ -992,12 +983,44 @@ void TerrainScattering::updateCampos(const Vec3d& campos, glare::StackAllocator&
 	{
 		//Timer timer;
 		
-		for(size_t i=0; i<grid_scatters.size(); ++i)
-			updateCamposForGridScatter(campos, bump_allocator, *grid_scatters[i]);
+		if(opengl_engine->isSnowDrawnInScene(*opengl_engine->getCurrentScene())) // The grid scatters are all grass, which is not drawn when there is snow.
+		{
+			if(grid_scatter_obs_added)
+				removeGridScatterObjects();
+		}
+		else
+		{
+			for(size_t i=0; i<grid_scatters.size(); ++i)
+				updateCamposForGridScatter(campos, bump_allocator, *grid_scatters[i]);
+			grid_scatter_obs_added = true;
+		}
 
 		//if(timer.elapsed() > 0.00001f)
 			//conPrint("Updating grid scatters took " + timer.elapsedStringMSWIthNSigFigs(4));
 	}
+}
+
+
+// Removes all grid scatter objects from the OpenGL engine, and marks the chunks as invalid, so that they are rebuilt in the next updateCamposForGridScatter() call.
+void TerrainScattering::removeGridScatterObjects()
+{
+	for(size_t i=0; i<grid_scatters.size(); ++i)
+	{
+		GridScatter& scatter = *grid_scatters[i];
+		for(size_t y=0; y<scatter.chunks.getHeight(); ++y)
+		for(size_t x=0; x<scatter.chunks.getWidth(); ++x)
+		{
+			GridScatterChunk& chunk = scatter.chunks.elem(x, y);
+			if(chunk.imposters_gl_ob.nonNull())
+			{
+				opengl_engine->removeObject(chunk.imposters_gl_ob);
+				chunk.imposters_gl_ob = NULL;
+			}
+			chunk.valid = false;
+		}
+		scatter.any_chunk_invalidated = true;
+	}
+	grid_scatter_obs_added = false;
 }
 
 

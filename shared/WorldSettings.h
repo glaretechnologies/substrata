@@ -102,6 +102,7 @@ public:
 
 	static const uint32 USE_SPAWN_POINT_FLAG = 1;
 	static const uint32 PRECIPITATION_ENABLED_FLAG = 2;
+	static const uint32 SNOW_COVER_FLAG = 4; // Draw snow lying on upwards-facing surfaces, and don't draw grass.  Independent of precipitation.
 
 	Vec3d spawn_point; // Default starting position for visitors.  Used if USE_SPAWN_POINT_FLAG is set in flags.
 

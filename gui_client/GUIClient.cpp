@@ -15,6 +15,7 @@ Copyright Glare Technologies Limited 2024 -
 #include "ThreadMessages.h"
 #include "TerrainSystem.h"
 #include "TerrainDecalManager.h"
+#include "SnowTrackMap.h"
 #include "LoadScriptTask.h"
 #include "UploadResourceThread.h"
 #include "DownloadResourcesThread.h"
@@ -3234,6 +3235,8 @@ void GUIClient::loadPresentObjectGraphicsAndPhysicsModels(WorldObject* ob, const
 	}
 
 
+	updateDrawSnowForObject(*ob);
+
 	//Timer timer;
 	opengl_engine->addObject(ob->opengl_engine_ob);
 	//if(timer.elapsed() > 0.01) conPrint("addObject took                    " + timer.elapsedStringNSigFigs(5));
@@ -3321,6 +3324,7 @@ void GUIClient::loadPresentAvatarModel(Avatar* avatar, int av_lod_level, const R
 
 	avatar->graphics.loaded_lod_level = av_lod_level;
 
+	avatar->graphics.skinned_gl_ob->draw_snow = false;
 	opengl_engine->addObject(avatar->graphics.skinned_gl_ob);
 
 	// If the inventory UI is open, set the avatar preview in it.
@@ -3377,6 +3381,7 @@ void GUIClient::loadPresentGearModel(const GearItem* item, EquippedGearGraphics*
 
 //TEMP TODO avatar->graphics.loaded_lod_level = av_lod_level;
 
+	gl_ob->draw_snow = false;
 	opengl_engine->addObject(gl_ob);
 
 	// Update gear inventory avatar preview
@@ -3753,6 +3758,8 @@ void GUIClient::loadScriptForObject(WorldObject* ob, WorldStateLock& world_state
 			if(getSingleSelectedOb() == ob) // Path visualisation is only shown for a single selected object.
 				createPathControlledPathVisObjects(*ob); // Create or update 3d path visualisation.
 		}
+
+		updateDrawSnowForObject(*ob); // is_path_controlled may have changed.
 
 		if(!ob->script.empty() && ob->script_evaluator.isNull())
 		{
@@ -7166,8 +7173,22 @@ void GUIClient::timerEvent(const MouseCursorState& mouse_cursor_state)
 			const float old_volume = wind_audio_source->volume;
 
 			// Increase wind volume as speed increases, but only once we exceed a certain speed, since we don't really want wind sounds playing when we run + jump around (approx < 20 m/s).
+			// Some vehicles, such as snowboards, have wind sounds at lower speeds.
 			const float WIND_VOLUME_FACTOR = 0.7f;
-			wind_audio_source->volume = myClamp((listener_linear_vel.length() - 20.f) * 0.015f * WIND_VOLUME_FACTOR, 0.f, WIND_VOLUME_FACTOR);
+			const float wind_min_speed = vehicle_controller_inside ? vehicle_controller_inside->getWindSoundMinSpeed() : VehiclePhysics::DEFAULT_WIND_SOUND_MIN_SPEED;
+			const float wind_max_speed = vehicle_controller_inside ? vehicle_controller_inside->getWindSoundMaxSpeed() : VehiclePhysics::DEFAULT_WIND_SOUND_MAX_SPEED;
+			const float target_volume = myClamp((listener_linear_vel.length() - wind_min_speed) / (wind_max_speed - wind_min_speed), 0.f, 1.f) * WIND_VOLUME_FACTOR;
+
+			// Fade out smoothly when the volume drops, for example when stopping suddenly or getting out of a vehicle.
+			const float WIND_FADE_TIME_CONSTANT = 1.f; // s
+			float new_volume = target_volume;
+			if(target_volume < old_volume)
+			{
+				new_volume = target_volume + (old_volume - target_volume) * std::exp(-(float)dt / WIND_FADE_TIME_CONSTANT);
+				if(new_volume - target_volume < 0.001f)
+					new_volume = target_volume;
+			}
+			wind_audio_source->volume = new_volume;
 
 			if(wind_audio_source->volume != old_volume)
 				audio_engine.sourceVolumeUpdated(*wind_audio_source);
@@ -8345,6 +8366,8 @@ void GUIClient::timerEvent(const MouseCursorState& mouse_cursor_state)
 
 	if(terrain_decal_manager.nonNull())
 		terrain_decal_manager->think((float)dt);
+	if(snow_track_map)
+		snow_track_map->think(cam_controller.getPosition(), /*snow enabled=*/opengl_engine->isSnowDrawnInScene(*opengl_engine->getCurrentScene()));
 	if(particle_manager.nonNull())
 		particle_manager->think((float)dt);
 
@@ -8907,6 +8930,15 @@ void GUIClient::updateAvatarGraphics(double cur_time, double dt, const Vec3d& ou
 
 					chat_ui.appendMessage(avatar->getUseName(), avatar->name_colour, " left.");
 
+					// If the avatar was in a vehicle, take it out, so that the vehicle controller doesn't stay occupied.
+					if(avatar->entered_vehicle.nonNull() && (avatar->pending_vehicle_transition != Avatar::EnterVehicle)) // If the transition is still pending, userEnteredVehicle() hasn't been called.
+					{
+						const auto controller_res = vehicle_controllers.find(avatar->entered_vehicle.ptr());
+						if(controller_res != vehicle_controllers.end())
+							controller_res->second->userExitedVehicle(avatar->vehicle_seat_index);
+						avatar->entered_vehicle = NULL;
+					}
+
 					// Remove any OpenGL object for it
 					avatar->graphics.destroy(*opengl_engine, *physics_world, /*destroy gear models=*/true);
 
@@ -8979,6 +9011,7 @@ void GUIClient::updateAvatarGraphics(double cur_time, double dt, const Vec3d& ou
 							// Set transform to be above avatar.  This transform will be updated later.
 							avatar->nametag_gl_ob->ob_to_world_matrix = Matrix4f::translationMatrix(avatar->pos.toVec4fVector());
 
+							avatar->nametag_gl_ob->draw_snow = false;
 							opengl_engine->addObject(avatar->nametag_gl_ob); // Add to 3d engine
 
 							// Play entry teleport sound
@@ -10100,6 +10133,7 @@ void GUIClient::handleMessages(double global_time, double cur_time)
 							if(avatar->speaker_gl_ob.isNull())
 							{
 								avatar->speaker_gl_ob = makeSpeakerGLObject();
+								avatar->speaker_gl_ob->draw_snow = false;
 								opengl_engine->addObject(avatar->speaker_gl_ob); // Add to 3d engine
 							}
 						}
@@ -13982,6 +14016,8 @@ void GUIClient::objectEdited()
 		if(BitUtils::isBitSet(selected_ob->changed_flags, WorldObject::SCRIPT_CHANGED))
 			checkMakePhysicsObjectKinematicIfScripted(selected_ob.ptr());
 
+		updateDrawSnowForObject(*selected_ob); // The dynamic flag may have changed.
+
 		if(BitUtils::isBitSet(selected_ob->changed_flags, WorldObject::MODEL_URL_CHANGED) ||
 			(BitUtils::isBitSet(selected_ob->changed_flags, WorldObject::DYNAMIC_CHANGED) || BitUtils::isBitSet(selected_ob->changed_flags, WorldObject::PHYSICS_VALUE_CHANGED)))
 		{
@@ -14015,6 +14051,7 @@ void GUIClient::objectEdited()
 				selected_ob->opengl_engine_ob = results.gl_ob;
 				selected_ob->opengl_engine_ob->ob_to_world_matrix = obToWorldMatrix(*selected_ob);
 
+				updateDrawSnowForObject(*selected_ob);
 				opengl_engine->addObject(selected_ob->opengl_engine_ob);
 
 				opengl_engine->selectObject(selected_ob->opengl_engine_ob);
@@ -14327,6 +14364,22 @@ void GUIClient::objectEdited()
 }
 
 
+void GUIClient::updateDrawSnowForObject(WorldObject& ob)
+{
+	if(ob.opengl_engine_ob.isNull())
+		return;
+
+	const bool draw_snow = !ob.isDynamic() && !ob.is_path_controlled; // Vehicles are dynamic objects.
+	if(ob.opengl_engine_ob->draw_snow != draw_snow)
+	{
+		ob.opengl_engine_ob->draw_snow = draw_snow;
+
+		if(opengl_engine->isObjectAdded(ob.opengl_engine_ob)) // If not added yet, addObject() will upload the material data.
+			opengl_engine->updateAllMaterialDataOnGPU(*ob.opengl_engine_ob);
+	}
+}
+
+
 // Scripted objects (e.g. objects being path controlled) need a kinematic physics object, as moveKinematicObject() ignores non-kinematic bodies.
 // If ob has a script, but its physics object is static, recreate the physics object as kinematic, with the same shape.
 // Dynamic objects stay dynamic.
@@ -14555,7 +14608,7 @@ Reference<VehiclePhysics> GUIClient::createVehicleControllerForScript(WorldObjec
 	else if(ob->vehicle_script.isType<Scripting::SnowboardScript>())
 	{
 		physics_world->setObjectLayer(ob->physics_object, Layers::MOVING);
-		controller = new SnowboardPhysics(ob, ob->vehicle_script->settings.downcast<Scripting::SnowboardScriptSettings>(), *physics_world, particle_manager.ptr());
+		controller = new SnowboardPhysics(ob, ob->vehicle_script->settings.downcast<Scripting::SnowboardScriptSettings>(), *physics_world, opengl_engine.ptr(), snow_track_map.ptr(), &audio_engine, base_dir_path);
 	}
 	else if(ob->vehicle_script.isType<Scripting::BikeScript>())
 	{
@@ -14927,6 +14980,8 @@ void GUIClient::disconnectFromServerAndClearAllObjects() // Remove any WorldObje
 		terrain_decal_manager = NULL;
 	}
 
+	snow_track_map = NULL;
+
 #if EMSCRIPTEN
 	async_texture_loader = NULL;
 #endif
@@ -15071,6 +15126,9 @@ void GUIClient::clearAllObjects()
 
 	if(terrain_decal_manager)
 		terrain_decal_manager->clearDecals();
+
+	if(snow_track_map)
+		snow_track_map->clear();
 
 	if(particle_manager)
 		particle_manager->clearParticles();
@@ -15462,6 +15520,9 @@ void GUIClient::checkCreateManagersAndMinimapAndBuilderAIUI()
 		
 		if(!particle_manager)
 			particle_manager = new ParticleManager(this->base_dir_path, async_texture_loader.ptr(), opengl_engine.ptr(), physics_world.ptr(), terrain_decal_manager.ptr());
+
+		if(!snow_track_map)
+			snow_track_map = new SnowTrackMap(opengl_engine.ptr());
 
 		if(!minimap)
 			minimap = new MiniMap(opengl_engine, /*gui_client_=*/this, gl_ui);
@@ -15912,6 +15973,7 @@ void GUIClient::updateObjectModelForChangedDecompressedVoxels(WorldObjectRef& ob
 		physics_ob->scale = useScaleForWorldOb(ob->scale);
 
 		ob->opengl_engine_ob = gl_ob;
+		updateDrawSnowForObject(*ob);
 		opengl_engine->addObject(gl_ob);
 		assignLoadedOpenGLTexturesToMats(ob.ptr());
 
@@ -18496,6 +18558,8 @@ void GUIClient::applyWorldSettingsToOpenGLEngine()
 		opengl_engine->getCurrentScene()->fog_settings.layer_0_B = 1.f / sanitiseScaleHeight(this->connected_world_settings.fog_settings.layer_0_scale_height);
 		opengl_engine->getCurrentScene()->fog_settings.layer_1_A = sanitiseA(this->connected_world_settings.fog_settings.layer_1_A);
 		opengl_engine->getCurrentScene()->fog_settings.layer_1_B = 1.f / sanitiseScaleHeight(this->connected_world_settings.fog_settings.layer_1_scale_height);
+
+		opengl_engine->getCurrentScene()->draw_snow = BitUtils::isBitSet(this->connected_world_settings.flags, WorldSettings::SNOW_COVER_FLAG);
 
 		const float turbidity = this->connected_world_settings.water_turbidity;
 		opengl_engine->getCurrentScene()->water_turbidity = isFinite(turbidity) ? myClamp(turbidity, 0.f, 1.f) : 0.2f;

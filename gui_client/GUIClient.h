@@ -83,6 +83,7 @@ namespace glare { class FastPoolAllocator; }
 class VehiclePhysics;
 class TerrainSystem;
 class TerrainDecalManager;
+class SnowTrackMap;
 class ParticleManager;
 struct Particle;
 class ClientThread;
@@ -273,6 +274,7 @@ public:
 	void setObjectScript(UID ob_uid, const std::string& script); // For script editor windows.  Throws glare::Exception if there is no such object or the script is too long.
 	void reloadChangedScriptForObject(WorldObject* ob);
 	void checkMakePhysicsObjectKinematicIfScripted(WorldObject* ob);
+	void updateDrawSnowForObject(WorldObject& ob); // Sets draw_snow on the object's OpenGL object, if it has one.  Moving objects don't get snow.
 	void posAndRot3DControlsToggled(bool enabled);
 	void mousePressed(MouseEvent& e);
 	void mouseReleased(MouseEvent& e);
@@ -959,6 +961,7 @@ public:
 
 	Reference<TerrainSystem> terrain_system;
 	Reference<TerrainDecalManager> terrain_decal_manager;
+	Reference<SnowTrackMap> snow_track_map; // Tracks are only drawn if the shaders support them, see SNOW_TRACKS_SUPPORT in OpenGLEngine.cpp.
 
 	TerrainMaskBrush terrain_mask_brush;
 	bool terrain_mask_painting_enabled;

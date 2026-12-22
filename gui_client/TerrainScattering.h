@@ -141,6 +141,7 @@ public:
 	};
 
 private:
+	void removeGridScatterObjects();
 	void updateCamposForGridScatter(const Vec3d& campos, glare::StackAllocator& bump_allocator, GridScatter& grid_scatter);
 	void makeTreeChunk(int chunk_x_index, int chunk_y_index, glare::StackAllocator& bump_allocator, LargeTreeChunk& chunk);
 	void makeGridScatterChunk(int chunk_x_index, int chunk_y_index, glare::StackAllocator& bump_allocator, GridScatter& grid_scatter, GridScatterChunk& chunk);
@@ -184,6 +185,7 @@ private:
 
 	// Used for grass
 	std::vector<Reference<GridScatter>> grid_scatters;
+	bool grid_scatter_obs_added; // Have grid scatter objects been added to the OpenGL engine?  They are removed while snow is being drawn.
 
 	Reference<OpenGLTexture> grass_texture;
 	Reference<OpenGLTexture> grass_normal_map;

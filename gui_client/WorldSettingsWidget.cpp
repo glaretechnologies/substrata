@@ -49,6 +49,7 @@ WorldSettingsWidget::WorldSettingsWidget(QWidget* parent)
 	connect(this->spawnXDoubleSpinBox,			SIGNAL(valueChanged(double)),		this, SLOT(settingsChangedSlot()));
 	connect(this->spawnYDoubleSpinBox,			SIGNAL(valueChanged(double)),		this, SLOT(settingsChangedSlot()));
 	connect(this->spawnZDoubleSpinBox,			SIGNAL(valueChanged(double)),		this, SLOT(settingsChangedSlot()));
+	connect(this->snowCoverCheckBox,			SIGNAL(toggled(bool)),				this, SLOT(settingsChangedSlot()));
 	connect(this->precipitationEnabledCheckBox,			SIGNAL(toggled(bool)),		this, SLOT(settingsChangedSlot()));
 	connect(this->precipitationParticleParamsEditor,	SIGNAL(paramsChanged()),	this, SLOT(settingsChangedSlot()));
 
@@ -132,6 +133,8 @@ void WorldSettingsWidget::setFromWorldSettings(const WorldSettings& world_settin
 	spawnYDoubleSpinBox->setEnabled(BitUtils::isBitSet(world_settings.flags, WorldSettings::USE_SPAWN_POINT_FLAG));
 	spawnZDoubleSpinBox->setEnabled(BitUtils::isBitSet(world_settings.flags, WorldSettings::USE_SPAWN_POINT_FLAG));
 
+	SignalBlocker::setChecked(snowCoverCheckBox, BitUtils::isBitSet(world_settings.flags, WorldSettings::SNOW_COVER_FLAG));
+
 	SignalBlocker::setChecked(precipitationEnabledCheckBox, BitUtils::isBitSet(world_settings.flags, WorldSettings::PRECIPITATION_ENABLED_FLAG));
 	{
 		QSignalBlocker params_editor_blocker(precipitationParticleParamsEditor);
@@ -212,6 +215,9 @@ void WorldSettingsWidget::toWorldSettings(WorldSettings& world_settings_out)
 	world_settings_out.spawn_point.y = spawnYDoubleSpinBox->value();
 	world_settings_out.spawn_point.z = spawnZDoubleSpinBox->value();
 
+	if(snowCoverCheckBox->isChecked())
+		BitUtils::setBit(world_settings_out.flags, WorldSettings::SNOW_COVER_FLAG);
+
 	if(precipitationEnabledCheckBox->isChecked())
 		BitUtils::setBit(world_settings_out.flags, WorldSettings::PRECIPITATION_ENABLED_FLAG);
 	precipitationParticleParamsEditor->toParams(world_settings_out.precipitation_particle_params);
@@ -261,6 +267,7 @@ void WorldSettingsWidget::updateControlsEditable()
 	spawnYDoubleSpinBox->setReadOnly(!editable);
 	spawnZDoubleSpinBox->setReadOnly(!editable);
 
+	snowCoverCheckBox->setEnabled(editable);
 	precipitationEnabledCheckBox->setEnabled(editable);
 	precipitationParticleParamsEditor->setControlsEditable(editable);
 

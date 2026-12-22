@@ -522,9 +522,19 @@
    <item row="11" column="0">
     <widget class="QGroupBox" name="precipitationGroupBox">
      <property name="title">
-      <string>Precipitation</string>
+      <string>Snow cover and precipitation</string>
      </property>
      <layout class="QVBoxLayout" name="precipitationVerticalLayout">
+      <item>
+       <widget class="QCheckBox" name="snowCoverCheckBox">
+        <property name="toolTip">
+         <string>Draw snow lying on the ground and on the tops of non-moving objects.  Grass is not drawn when this is enabled.</string>
+        </property>
+        <property name="text">
+         <string>Snow cover</string>
+        </property>
+       </widget>
+      </item>
       <item>
        <widget class="QCheckBox" name="precipitationEnabledCheckBox">
         <property name="toolTip">

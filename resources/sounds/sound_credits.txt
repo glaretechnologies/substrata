@@ -1,0 +1,20 @@
+257730__rtb45__speedboat_outboard_high_loop_44100hz_mono.wav
+    Derived from "Speedboat outboard motors, Tidore, Indonesia" by rtb45
+    https://freesound.org/people/rtb45/sounds/257730/
+    Licensed under CC BY 4.0: https://creativecommons.org/licenses/by/4.0/
+    Changes: cut to a seamless loop, mixed to mono, high-pass filtered, level adjusted.
+
+394287__morganpurkis__speedboat_idle_loop_44100hz_mono.wav
+    Derived from "Speedboat loop" by morganpurkis
+    https://freesound.org/people/morganpurkis/sounds/394287/
+    Licensed under CC0: https://creativecommons.org/publicdomain/zero/1.0/
+    Changes: cut to a seamless loop, high-pass filtered, level adjusted.
+
+snowboard_carve_loop.mp3
+    Derived from "ski and snowboard.wav" by Supersciri
+    https://freesound.org/people/Supersciri/sounds/112515/
+    Licensed under CC BY-NC 4.0 (non-commercial use only): https://creativecommons.org/licenses/by-nc/4.0/
+    and "Ski passby" by cribbler
+    https://freesound.org/people/cribbler/sounds/592379/
+    Licensed under CC0: https://creativecommons.org/publicdomain/zero/1.0/
+    Changes: seamless loop synthesised from noise to match the tone and texture of both recordings, mixed together.
