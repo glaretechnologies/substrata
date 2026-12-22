@@ -143,8 +143,12 @@ struct compute_inverse_size4<Architecture::Target, float, MatrixType, ResultType
     iC = psub(iC, pmul(vec4f_swizzle2(A, A, 1, 0, 3, 2), vec4f_swizzle2(DC, DC, 2, 1, 2, 1)));
     iC = psub(pmul(B, vec4f_duplane(dC, 0)), iC);
 
+#ifdef EIGEN_VECTORIZE_SSE // GLARE NEW: Use integer sign bits, as the sign of a floating-point zero is not reliable with MSVC /fp:fast.
+    const Packet4f p4f_sign_PNNP = _mm_castsi128_ps(_mm_setr_epi32(0, (int)0x80000000, (int)0x80000000, 0));
+#else
     const float sign_mask[4] = {0.0f, -0.0f, -0.0f, 0.0f};
     const Packet4f p4f_sign_PNNP = pset<Packet4f>(sign_mask);
+#endif
     rd = pxor(rd, p4f_sign_PNNP);
     iA = pmul(iA, rd);
     iB = pmul(iB, rd);
@@ -326,10 +330,15 @@ struct compute_inverse_size4<Architecture::Target, double, MatrixType, ResultTyp
     iC1 = psub(pmul(B1, dC), iC1);
     iC2 = psub(pmul(B2, dC), iC2);
 
+#ifdef EIGEN_VECTORIZE_SSE // GLARE NEW: Use integer sign bits, as the sign of a floating-point zero is not reliable with MSVC /fp:fast.
+    const Packet2d sign_PN = _mm_castsi128_pd(_mm_setr_epi32(0, 0, 0, (int)0x80000000));
+    const Packet2d sign_NP = _mm_castsi128_pd(_mm_setr_epi32(0, (int)0x80000000, 0, 0));
+#else
     const double sign_mask1[2] = {0.0, -0.0};
     const double sign_mask2[2] = {-0.0, 0.0};
     const Packet2d sign_PN = pset<Packet2d>(sign_mask1);
     const Packet2d sign_NP = pset<Packet2d>(sign_mask2);
+#endif
     d1 = pxor(rd, sign_PN);
     d2 = pxor(rd, sign_NP);
 

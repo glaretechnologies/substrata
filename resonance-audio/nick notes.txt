@@ -15,3 +15,7 @@ Modified some files for Emscripten compilation (search for "GLARE NEW")
 
 Modified third_party/pffft/pffft.c to use the SSE code path for Emscripten builds when __SSE__ is defined (we build with -msimd128 -msse4.1, so Emscripten maps the SSE intrinsics to WASM SIMD).
 Previously it fell back to scalar code with a "building with simd disabled" warning.  (Search for "GLARE NEW")
+
+
+Modified Eigen's SSE sign masks (third_party/eigen/Eigen/src/Geometry/arch/Geometry_SIMD.h and third_party/eigen/Eigen/src/LU/arch/InverseSize4.h) to use integer constants.
+MSVC with /fp:fast can ignore the sign of -0.f, which broke quaternion conjugate and made spatial audio sources rotate the wrong way when turning the head.  (Search for "GLARE NEW")

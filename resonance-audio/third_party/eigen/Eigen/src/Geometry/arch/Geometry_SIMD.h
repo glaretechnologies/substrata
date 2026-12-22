@@ -28,8 +28,12 @@ struct quat_product<Architecture::Target, Derived, OtherDerived, float>
     evaluator<typename Derived::Coefficients> ae(_a.coeffs());
     evaluator<typename OtherDerived::Coefficients> be(_b.coeffs());
     Quaternion<float> res;
+#ifdef EIGEN_VECTORIZE_SSE // GLARE NEW: Use integer sign bits, as the sign of a floating-point zero is not reliable with MSVC /fp:fast.
+    const Packet4f mask = _mm_castsi128_ps(_mm_setr_epi32(0, 0, 0, (int)0x80000000));
+#else
     float arr[4] = {0.f, 0.f, 0.f, -0.f};
     const Packet4f mask = pset<Packet4f>(arr);
+#endif
     Packet4f a = ae.template packet<AAlignment,Packet4f>(0);
     Packet4f b = be.template packet<BAlignment,Packet4f>(0);
     Packet4f s1 = pmul(vec4f_swizzle1(a,1,2,0,2),vec4f_swizzle1(b,2,0,1,2));
@@ -55,8 +59,12 @@ struct quat_conj<Architecture::Target, Derived, float>
   {
     evaluator<typename Derived::Coefficients> qe(q.coeffs());
     Quaternion<float> res;
+#ifdef EIGEN_VECTORIZE_SSE // GLARE NEW: Use integer sign bits, as the sign of a floating-point zero is not reliable with MSVC /fp:fast.
+    const Packet4f mask = _mm_castsi128_ps(_mm_setr_epi32((int)0x80000000, (int)0x80000000, (int)0x80000000, 0));
+#else
     float arr[4] = {-0.f,-0.f,-0.f,0.f};
     const Packet4f mask = pset<Packet4f>(arr);
+#endif
     pstoret<float,Packet4f,ResAlignment>(&res.x(), pxor(mask, qe.template packet<traits<Derived>::Alignment,Packet4f>(0)));
     return res;
   }
@@ -146,10 +154,15 @@ struct quat_conj<Architecture::Target, Derived, double>
   {
     evaluator<typename Derived::Coefficients> qe(q.coeffs());
     Quaternion<double> res;
+#ifdef EIGEN_VECTORIZE_SSE // GLARE NEW: Use integer sign bits, as the sign of a floating-point zero is not reliable with MSVC /fp:fast.
+    const Packet2d mask0 = _mm_castsi128_pd(_mm_setr_epi32(0, (int)0x80000000, 0, (int)0x80000000));
+    const Packet2d mask2 = _mm_castsi128_pd(_mm_setr_epi32(0, (int)0x80000000, 0, 0));
+#else
     double arr1[2] = {-0.0, -0.0};
     double arr2[2] = {-0.0,  0.0};
     const Packet2d mask0 = pset<Packet2d>(arr1);
     const Packet2d mask2 = pset<Packet2d>(arr2);
+#endif
     pstoret<double,Packet2d,ResAlignment>(&res.x(), pxor(mask0, qe.template packet<traits<Derived>::Alignment,Packet2d>(0)));
     pstoret<double,Packet2d,ResAlignment>(&res.z(), pxor(mask2, qe.template packet<traits<Derived>::Alignment,Packet2d>(2)));
     return res;
