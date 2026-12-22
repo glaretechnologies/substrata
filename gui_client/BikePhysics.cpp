@@ -40,6 +40,10 @@ static const float max_steering_angle = JPH::DegreesToRadians(30);
 static const float lean_spring_constant = 2000.f;
 static const float lean_spring_damping = 500.f; // This seems to cause the instability
 
+static const float ENGINE_VOLUME = 2.5f;
+static const float SOUND_FADE_OUT_TIME = 3.f; // s.  The bike sounds fade out over this time after the driver leaves.
+static const float SOUND_FADE_IN_TIME = 0.5f; // s.  For a driver getting on while the sounds are fading out.
+
 
 BikePhysics::BikePhysics(WorldObjectRef object, BikePhysicsSettings settings_, PhysicsWorld& physics_world, 
 	glare::AudioEngine* audio_engine, const std::string& base_dir_path, ParticleManager* particle_manager_)
@@ -256,25 +260,36 @@ BikePhysics::BikePhysics(WorldObjectRef object, BikePhysicsSettings settings_, P
 	}
 
 
+	sounds_dir = base_dir_path + "/data/resources/sounds";
+	sound_fade_frac = 0;
+}
+
+
+// Creates the audio sources, if they don't already exist.
+void BikePhysics::addAudioSources()
+{
+	if(engine_audio_source.nonNull())
+		return;
+
 	try
 	{
 		engine_audio_source = new glare::AudioSource();
 		engine_audio_source->type = glare::AudioSource::SourceType_Streaming;
-		engine_audio_source->pos = object->getCentroidWS();
+		engine_audio_source->pos = world_object->getCentroidWS();
 		engine_audio_source->debugname = "bike engine";
 		engine_audio_source->occlusion_ignore_body_id = bike_body_id.GetIndexAndSequenceNumber(); // The bike shouldn't occlude its own sounds.
-		engine_audio_source->volume = 2.5f;
+		engine_audio_source->volume = ENGINE_VOLUME;
 		engine_audio_source->mix_sources.resize(3);
-		engine_audio_source->mix_sources[0].soundfile = audio_engine->getOrLoadSoundFile(base_dir_path + "/data/resources/sounds/smartsound_TRANSPORTATION_MOTORCYCLE_Engine_Slow_Idle_Steady_01_44100_hz_mono.mp3");
-		engine_audio_source->mix_sources[1].soundfile = audio_engine->getOrLoadSoundFile(base_dir_path + "/data/resources/sounds/smartsound_TRANSPORTATION_MOTORCYCLE_Engine_Medium_Speed_Steady_01_44100hz_mono.mp3");
-		engine_audio_source->mix_sources[2].soundfile = audio_engine->getOrLoadSoundFile(base_dir_path + "/data/resources/sounds/smartsound_TRANSPORTATION_MOTORCYCLE_Engine_High_Speed_Steady_01_44100hz_mono.mp3");
+		engine_audio_source->mix_sources[0].soundfile = m_audio_engine->getOrLoadSoundFile(sounds_dir + "/smartsound_TRANSPORTATION_MOTORCYCLE_Engine_Slow_Idle_Steady_01_44100_hz_mono.mp3");
+		engine_audio_source->mix_sources[1].soundfile = m_audio_engine->getOrLoadSoundFile(sounds_dir + "/smartsound_TRANSPORTATION_MOTORCYCLE_Engine_Medium_Speed_Steady_01_44100hz_mono.mp3");
+		engine_audio_source->mix_sources[2].soundfile = m_audio_engine->getOrLoadSoundFile(sounds_dir + "/smartsound_TRANSPORTATION_MOTORCYCLE_Engine_High_Speed_Steady_01_44100hz_mono.mp3");
 		engine_audio_source->sampling_rate = 44100;
 
-		glare::SoundFileRef tire_squeal_sound = audio_engine->getOrLoadSoundFile(base_dir_path + "/data/resources/sounds/tires_squeal_loop_44100.mp3");
+		glare::SoundFileRef tire_squeal_sound = m_audio_engine->getOrLoadSoundFile(sounds_dir + "/tires_squeal_loop_44100.mp3");
 
 		wheel_audio_source[0] = new glare::AudioSource();
 		wheel_audio_source[0]->type = glare::AudioSource::SourceType_NonStreaming;
-		wheel_audio_source[0]->pos = object->getCentroidWS();
+		wheel_audio_source[0]->pos = world_object->getCentroidWS();
 		wheel_audio_source[0]->debugname = "front wheel";
 		wheel_audio_source[0]->occlusion_ignore_body_id = bike_body_id.GetIndexAndSequenceNumber();
 		wheel_audio_source[0]->volume = 0.f;
@@ -282,25 +297,30 @@ BikePhysics::BikePhysics(WorldObjectRef object, BikePhysicsSettings settings_, P
 	
 		wheel_audio_source[1] = new glare::AudioSource();
 		wheel_audio_source[1]->type = glare::AudioSource::SourceType_NonStreaming;
-		wheel_audio_source[1]->pos = object->getCentroidWS();
+		wheel_audio_source[1]->pos = world_object->getCentroidWS();
 		wheel_audio_source[1]->debugname = "rear wheel";
 		wheel_audio_source[1]->occlusion_ignore_body_id = bike_body_id.GetIndexAndSequenceNumber();
 		wheel_audio_source[1]->volume = 0.f;
 		wheel_audio_source[1]->shared_buffer = tire_squeal_sound->buf;
 		
-		audio_engine->addSource(engine_audio_source);
-		audio_engine->addSource(wheel_audio_source[0]);
-		audio_engine->addSource(wheel_audio_source[1]);
+		m_audio_engine->addSource(engine_audio_source);
+		m_audio_engine->addSource(wheel_audio_source[0]);
+		m_audio_engine->addSource(wheel_audio_source[1]);
+
+		sound_fade_frac = 1;
 	}
 	catch(glare::Exception& e)
 	{
 		conPrint("Error loading bike sounds: " + e.what());
+		engine_audio_source = NULL; // None of the sources have been added to the audio engine if loading failed.
+		wheel_audio_source[0] = NULL;
+		wheel_audio_source[1] = NULL;
 		assert(0);
 	}
 }
 
 
-BikePhysics::~BikePhysics()
+void BikePhysics::removeAudioSources()
 {
 	if(engine_audio_source.nonNull())
 	{
@@ -313,6 +333,12 @@ BikePhysics::~BikePhysics()
 		m_audio_engine->removeSource(wheel_audio_source[1]);
 		wheel_audio_source[1] = NULL;
 	}
+}
+
+
+BikePhysics::~BikePhysics()
+{
+	removeAudioSources();
 
 	m_physics_world->physics_system->RemoveConstraint(vehicle_constraint);
 	m_physics_world->physics_system->RemoveStepListener(vehicle_constraint);
@@ -342,7 +368,10 @@ void BikePhysics::userEnteredVehicle(int seat_index) // Should set cur_seat_inde
 	assert(seat_index >= 0 && seat_index < (int)getSettings().seat_settings.size());
 
 	if(seat_index == 0)
+	{
 		user_in_driver_seat = true;
+		addAudioSources();
+	}
 
 	righting_time_remaining = -1; // Stop righting vehicle
 }
@@ -351,7 +380,7 @@ void BikePhysics::userEnteredVehicle(int seat_index) // Should set cur_seat_inde
 void BikePhysics::userExitedVehicle(int old_seat_index) // Should set cur_seat_index
 {
 	if(old_seat_index == 0)
-		user_in_driver_seat = false;
+		user_in_driver_seat = false; // update() will now fade out the sounds, then remove the audio sources.
 }
 
 
@@ -701,8 +730,26 @@ VehiclePhysicsUpdateEvents BikePhysics::update(PhysicsWorld& physics_world, cons
 
 
 	// ---------------------------------- audio -----------------------------------
-	if(engine_audio_source.nonNull()) // If bike audio was initialised:
+	// Fade out the sounds after the driver leaves, then remove the audio sources.  Fade back in if a driver gets on during the fade.
+	if(user_in_driver_seat)
+		sound_fade_frac = myMin(1.f, sound_fade_frac + dtime / SOUND_FADE_IN_TIME);
+	else
 	{
+		sound_fade_frac = myMax(0.f, sound_fade_frac - dtime / SOUND_FADE_OUT_TIME);
+		if(sound_fade_frac == 0)
+			removeAudioSources();
+	}
+	const float sound_gain = Maths::square(sound_fade_frac); // Squared, since a linear fade sounds like it drops off suddenly at the end.
+
+	if(engine_audio_source.nonNull()) // If the bike has audio sources:
+	{
+		const float engine_volume = ENGINE_VOLUME * sound_gain;
+		if(engine_audio_source->volume != engine_volume)
+		{
+			engine_audio_source->volume = engine_volume;
+			m_audio_engine->sourceVolumeUpdated(*engine_audio_source);
+		}
+
 		// Set mix parameters for the engine sound.  Actual mixing will get done in the ResonanceThread.
 		{
 			Lock lock(m_audio_engine->mutex);
@@ -796,7 +843,7 @@ VehiclePhysicsUpdateEvents BikePhysics::update(PhysicsWorld& physics_world, cons
 				particle_manager->addParticle(particle);
 			}
 
-			const float skid_volume = myMin(3.f, skid_speed * 1.f);
+			const float skid_volume = myMin(3.f, skid_speed * 1.f) * sound_gain;
 
 			if(wheel_audio_source->nonNull())
 			{

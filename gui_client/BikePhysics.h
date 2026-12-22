@@ -91,6 +91,8 @@ public:
 private:
 	Matrix4f getWheelToWorldTransform(PhysicsWorld& physics_world, int wheel_index) const;
 	void removeVisualisationObs();
+	void addAudioSources();
+	void removeAudioSources();
 
 	BikePhysicsSettings settings;
 	WorldObject* world_object;
@@ -102,8 +104,11 @@ private:
 
 	PCG32 rng;
 
+	std::string sounds_dir;
+	// The audio sources are null if there is no driver and the sounds have faded out, or if the sounds could not be loaded.
 	Reference<glare::AudioSource> engine_audio_source;
 	Reference<glare::AudioSource> wheel_audio_source[2];
+	float sound_fade_frac; // In [0, 1].  Moves towards 1 while there is a driver, and towards 0 otherwise.
 
 	bool user_in_driver_seat;
 
