@@ -15067,7 +15067,8 @@ void GUIClient::clearAllObjects()
 
 		// Remove all splat clouds in one go, rather than one per object: removing a member of a merged cloud re-uploads
 		// the rest of that cloud.
-		opengl_engine->getSplatRenderer().removeAllObjects();
+		if(opengl_engine) // Will be null if OpenGL initialisation failed.
+			opengl_engine->getSplatRenderer().removeAllObjects();
 
 		for(auto it = world_state->parcels.begin(); it != world_state->parcels.end(); ++it)
 		{
