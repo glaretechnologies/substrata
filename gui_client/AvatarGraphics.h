@@ -30,9 +30,11 @@ class Avatar;
 
 struct AnimEvents
 {
-	AnimEvents() : footstrike(false) {}
-	bool footstrike;
-	Vec3d footstrike_pos;
+	AnimEvents() : foot_planted(false), num_blobs(0) {}
+
+	bool foot_planted; // Was a foot put down on the ground this frame?
+	Vec4f planted_heel_pos; // World space.  Set if foot_planted is true.
+	Vec4f planted_toe_pos; // Position of the ball of the foot.
 
 	Vec4f blob_sphere_positions[4];
 	int num_blobs;
@@ -226,6 +228,11 @@ private:
 	bool turning;
 	bool turning_left;
 
+	// For detecting when feet are put down on the ground:
+	int lower_foot; // The foot that is closest to the ground: 0 = left, 1 = right, -1 = not known, e.g. because the avatar is in the air.
+	bool lower_foot_descending; // True from when the foot becomes the lower one, until it stops moving down.
+	float last_lower_foot_z; // Height of the lower foot relative to the avatar position.
+
 	PCG32 rng;
 
 	Reference<GLObject> debug_avatar_basis_ob;
@@ -247,6 +254,8 @@ private:
 	int right_eye_node_i;
 	int left_foot_node_i;
 	int right_foot_node_i;
+	int left_toe_node_i;
+	int right_toe_node_i;
 	int left_knee_node_i;
 	int right_knee_node_i;
 	int left_up_leg_node_i;

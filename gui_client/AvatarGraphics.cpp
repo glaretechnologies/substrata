@@ -60,6 +60,10 @@ AvatarGraphics::AvatarGraphics(Avatar* avatar_)
 
 	turn_anim_end_time = -1;
 	turning = false;
+
+	lower_foot = -1;
+	lower_foot_descending = false;
+	last_lower_foot_z = 0;
 }
 
 
@@ -1370,6 +1374,36 @@ void AvatarGraphics::setOverallTransform(OpenGLEngine& engine, PhysicsWorld& phy
 			Vec4f left_foot_pos  = skinned_gl_ob->ob_to_world_matrix * (skinned_gl_ob->anim_node_data[left_foot_node_i ].node_hierarchical_to_object * Vec4f(0,0,0,1));
 			Vec4f right_foot_pos = skinned_gl_ob->ob_to_world_matrix * (skinned_gl_ob->anim_node_data[right_foot_node_i].node_hierarchical_to_object * Vec4f(0,0,0,1));
 			anim_events_out.blob_sphere_positions[anim_events_out.num_blobs++] = (left_foot_pos + right_foot_pos) * 0.5f;
+
+			// Detect feet being put down.  Each step, the moving foot becomes the lower one as it comes down, and is on the ground once it stops moving down.
+			if(on_ground && !pose_constraint.sitting)
+			{
+				const Vec4f foot_pos[2] = { left_foot_pos, right_foot_pos };
+				const float foot_z[2] = { left_foot_pos[2] - (float)pos.z, right_foot_pos[2] - (float)pos.z }; // Relative to the avatar, so that slopes and stairs don't matter.
+
+				const float MIN_HEIGHT_DIFF = 0.01f; // So that small movements in the idle animation don't count as steps.
+				const int new_lower_foot = (foot_z[0] < foot_z[1]) ? 0 : 1;
+				if((lower_foot == -1) || ((new_lower_foot != lower_foot) && (foot_z[new_lower_foot] < foot_z[lower_foot] - MIN_HEIGHT_DIFF)))
+				{
+					lower_foot = new_lower_foot;
+					lower_foot_descending = true;
+				}
+				else if(lower_foot_descending && (foot_z[lower_foot] >= last_lower_foot_z))
+				{
+					lower_foot_descending = false;
+
+					const int toe_node_i = (lower_foot == 0) ? left_toe_node_i : right_toe_node_i;
+					anim_events_out.foot_planted = true;
+					anim_events_out.planted_heel_pos = foot_pos[lower_foot];
+					if(toe_node_i >= 0 && toe_node_i < (int)skinned_gl_ob->anim_node_data.size())
+						anim_events_out.planted_toe_pos = skinned_gl_ob->ob_to_world_matrix * (skinned_gl_ob->anim_node_data[toe_node_i].node_hierarchical_to_object * Vec4f(0,0,0,1));
+					else
+						anim_events_out.planted_toe_pos = foot_pos[lower_foot] + forwards_vec * 0.14f;
+				}
+				last_lower_foot_z = foot_z[lower_foot];
+			}
+			else
+				lower_foot = -1;
 		}
 		if(hips_node_i >= 0 && hips_node_i < (int)skinned_gl_ob->anim_node_data.size()) // Upper torso
 		{
@@ -1462,6 +1496,9 @@ void AvatarGraphics::build(bool our_avatar_)
 	
 	left_foot_node_i  = skinned_gl_ob->mesh_data->animation_data.getNodeIndex("LeftFoot");
 	right_foot_node_i = skinned_gl_ob->mesh_data->animation_data.getNodeIndex("RightFoot");
+
+	left_toe_node_i  = skinned_gl_ob->mesh_data->animation_data.getNodeIndex("LeftToeBase");
+	right_toe_node_i = skinned_gl_ob->mesh_data->animation_data.getNodeIndex("RightToeBase");
 
 	left_knee_node_i  = skinned_gl_ob->mesh_data->animation_data.getNodeIndex("LeftLeg");
 	right_knee_node_i = skinned_gl_ob->mesh_data->animation_data.getNodeIndex("RightLeg");

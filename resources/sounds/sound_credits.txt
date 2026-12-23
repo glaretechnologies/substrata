@@ -10,6 +10,12 @@
     Licensed under CC0: https://creativecommons.org/publicdomain/zero/1.0/
     Changes: cut to a seamless loop, high-pass filtered, level adjusted.
 
+footstep_snow_mono0.wav to footstep_snow_mono3.wav
+    Derived from "Footsteps_Mountain_Boots_Snow_Walk_Mono.wav" by Nox_Sound
+    https://freesound.org/people/Nox_Sound/sounds/613849/
+    Licensed under CC0: https://creativecommons.org/publicdomain/zero/1.0/
+    Changes: cut into individual footsteps, resampled, level adjusted.
+
 snowboard_carve_loop.mp3
     Derived from "ski and snowboard.wav" by Supersciri
     https://freesound.org/people/Supersciri/sounds/112515/

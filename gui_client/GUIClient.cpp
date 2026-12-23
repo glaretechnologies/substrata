@@ -156,6 +156,10 @@ static const float recip_chunk_w = 1.f / chunk_w;
 
 static const URLString DEFAULT_AVATAR_MODEL_URL = "xbot.bmesh"; // This file should be in the resources directory in the distribution.
 
+static const float FOOTPRINT_HALF_WIDTH = 0.045f; // Metres
+static const float FOOTPRINT_DEPTH      = 0.05f;  // How far feet sink into snow, in metres.
+static const float MAX_FOOTSTEP_SOUND_DIST = 50.f; // Footstep sounds of other avatars further away than this, in metres, are not played.
+
 static const float MIN_SPOTLIGHT_CONE_ANGLE = 0.087266f;
 
 static std::vector<AvatarRef> test_avatars;
@@ -7487,8 +7491,15 @@ void GUIClient::timerEvent(const MouseCursorState& mouse_cursor_state)
 				
 				// conPrint("footstrike_pos: " + footstrike_pos.toStringNSigFigs(3) + ", playing " + last_footstep_timer.elapsedStringNSigFigs(3) + " after last footstep");
 
-				const int rnd_src_i = rng.nextUInt(4);
-				audio_engine.playOneShotSound(resources_dir_path + "/sounds/footstep_mono" + toString(rnd_src_i) + ".wav", footstrike_pos);
+				playFootstepSound(footstrike_pos);
+
+				// Our avatar model isn't loaded in first person, so there are no animated feet to make footprints with.  See updateAvatarGraphics() for the other case.
+				if(snow_track_map && !cam_controller.thirdPersonEnabled())
+				{
+					const float heading = (float)cam_controller.getAngles().x;
+					const Vec4f half_foot_vec = Vec4f(std::cos(heading), std::sin(heading), 0, 0) * 0.07f;
+					snow_track_map->addCapsuleTrack(footstrike_pos - half_foot_vec, footstrike_pos + half_foot_vec, FOOTPRINT_HALF_WIDTH, FOOTPRINT_DEPTH);
+				}
 
 				last_footstep_timer.reset();
 			}
@@ -7759,17 +7770,6 @@ void GUIClient::timerEvent(const MouseCursorState& mouse_cursor_state)
 		test_avatar->graphics.setOverallTransform(*opengl_engine, pos, 
 			Vec3f(0, /*pitch=*/Maths::pi_2<float>(), (float)phase + Maths::pi_2<float>()), 
 			/*use_xyplane_speed_rel_ground_override=*/false, xyplane_speed_rel_ground, test_avatar->avatar_settings.pre_ob_to_world_matrix, anim_state, cur_time, dt, pose_constraint, anim_events);
-		if(anim_events.footstrike)
-		{
-			//conPrint("footstrike");
-			//footstep_source->cur_read_i = 0;
-			//audio_engine.setSourcePosition(footstep_source, anim_events.footstrike_pos.toVec4fPoint());
-			const int rnd_src_i = rng.nextUInt(4);// (uint32)footstep_sources.size());
-			//audio_engine.setSourcePosition(footstep_sources[rnd_src_i], anim_events.footstrike_pos.toVec4fPoint());
-			//footstep_sources[rnd_src_i]->cur_read_i = 0;
-
-			//audio_engine.playOneShotSound(base_dir_path + "/resources/sounds/footstep_mono" + toString(rnd_src_i) + ".wav", anim_events.footstrike_pos.toVec4fPoint());
-		}
 	}
 #endif
 	
@@ -8901,6 +8901,14 @@ void GUIClient::handleLODChunkMeshLoaded(const URLString& mesh_URL, Reference<Me
 }
 
 
+void GUIClient::playFootstepSound(const Vec4f& pos)
+{
+	const bool snow_enabled = opengl_engine && opengl_engine->isSnowDrawnInScene(*opengl_engine->getCurrentScene());
+	const int rnd_src_i = rng.nextUInt(4);
+	audio_engine.playOneShotSound(resources_dir_path + "/sounds/" + (snow_enabled ? "footstep_snow_mono" : "footstep_mono") + toString(rnd_src_i) + ".wav", pos);
+}
+
+
 // Update avatar graphics (transform, animation pose etc.) for all avatars.
 void GUIClient::updateAvatarGraphics(double cur_time, double dt, const Vec3d& our_cam_angles, bool our_move_impulse_zero)
 {
@@ -9255,14 +9263,15 @@ void GUIClient::updateAvatarGraphics(double cur_time, double dt, const Vec3d& ou
 						avatar->graphics.setOverallTransform(*opengl_engine, *physics_world, *particle_manager, pos, rotation, use_xyplane_speed_rel_ground_override, xyplane_speed_rel_ground_override,
 							avatar->avatar_settings.pre_ob_to_world_matrix, avatar->anim_state, cur_time, dt, pose_constraint, anim_events);
 						
-						if(!BitUtils::isBitSet(avatar->anim_state, AvatarGraphics::ANIM_STATE_IN_AIR) && anim_events.footstrike && !pose_constraint.sitting) // If avatar is on ground, and the anim played a footstrike
+						// Play footstep sounds for other avatars.  Footstep sounds for our avatar are played in timerEvent().
+						if(anim_events.foot_planted && !our_avatar &&
+							(anim_events.planted_heel_pos.getDist(cam_controller.getPosition().toVec4fPoint()) < MAX_FOOTSTEP_SOUND_DIST))
 						{
-							//const int rnd_src_i = rng.nextUInt((uint32)footstep_sources.size());
-							//footstep_sources[rnd_src_i]->cur_read_i = 0;
-							//audio_engine.setSourcePosition(footstep_sources[rnd_src_i], anim_events.footstrike_pos.toVec4fPoint());
-							const int rnd_src_i = rng.nextUInt(4);
-							audio_engine.playOneShotSound(resources_dir_path + "/sounds/footstep_mono" + toString(rnd_src_i) + ".wav", anim_events.footstrike_pos.toVec4fPoint());
+							playFootstepSound(anim_events.planted_heel_pos);
 						}
+
+						if(anim_events.foot_planted && snow_track_map)
+							snow_track_map->addCapsuleTrack(anim_events.planted_heel_pos, anim_events.planted_toe_pos, FOOTPRINT_HALF_WIDTH, FOOTPRINT_DEPTH);
 
 						for(int i=0; i<anim_events.num_blobs; ++i)
 							temp_av_positions.push_back(anim_events.blob_sphere_positions[i]);

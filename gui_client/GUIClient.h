@@ -377,6 +377,7 @@ public:
 	void assignLODChunkSubMeshPlaceholderToOb(const LODChunk* chunk, WorldObject* const ob);
 	void updateLODChunkGraphics();
 	void updateAvatarGraphics(double cur_time, double dt, const Vec3d& cam_angles, bool our_move_impulse_zero);
+	void playFootstepSound(const Vec4f& pos); // Plays a random footstep sound, or a random snow footstep sound if snow cover is enabled.
 	void setThirdPersonCameraPosition(double dt);
 	void handleMessages(double global_time, double cur_time);
 	void handleResourceBeingProcessedOnServer(const URLString& URL);
