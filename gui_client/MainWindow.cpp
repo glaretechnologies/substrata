@@ -312,7 +312,7 @@ static void applyThemeFromSettings(const QSettings& settings)
 }
 
 
-MainWindow::MainWindow(const std::string& base_dir_path_, const std::string& appdata_path_, const ArgumentParser& args, QWidget* parent)
+MainWindow::MainWindow(const std::string& base_dir_path_, const std::string& appdata_path_, const ArgumentParser& args, QSettings* settings_, QWidget* parent)
 :	base_dir_path(base_dir_path_),
 	appdata_path(appdata_path_),
 	parsed_args(args),
@@ -335,15 +335,13 @@ MainWindow::MainWindow(const std::string& base_dir_path_, const std::string& app
 	window_size_from_command_line(false),
 	running_destructor(false),
 	scratch_packet(SocketBufferOutStream::DontUseNetworkByteOrder),
-	settings(NULL),
+	settings(settings_),
 	user_details(NULL),
 	ui(NULL),
 	minidump_sender(NULL)
 	//game_controller(NULL)
 {
 	ZoneScoped; // Tracy profiler
-
-	settings = new QSettings("Glare Technologies", "Cyberspace");
 
 	credential_manager.loadFromSettings(*settings);
 
@@ -838,7 +836,7 @@ MainWindow::~MainWindow()
 	ui = nullptr;
 	
 	settings_store = nullptr;
-	// NOTE: can't delete settings here as some widget destructors access it after here.
+	// NOTE: some widget destructors access settings after here.
 }
 
 
@@ -5462,8 +5460,6 @@ std::string MainWindow::showOpenFileDialog(const std::string& caption, const std
 {
 	QString previous_file = "";
 
-	QSettings local_settings("Glare Technologies", "Cyberspace");
-
 	std::string filter; // e.g. "Images (*.png *.xpm *.jpg);;Text files (*.txt);;XML files (*.xml)"  (see https://doc.qt.io/qt-6/qfiledialog.html)
 	for(size_t i=0; i<file_type_filters.size(); ++i)
 	{
@@ -5483,7 +5479,7 @@ std::string MainWindow::showOpenFileDialog(const std::string& caption, const std
 	const QString file = QFileDialog::getOpenFileName(this, QtUtils::toQString(caption), previous_file, QtUtils::toQString(filter));
 
 	if(!file.isNull())
-		local_settings.setValue(QtUtils::toQString(settings_key), QtUtils::toQString(FileUtils::getDirectory(QtUtils::toIndString(file)))); // Store dir selected
+		settings->setValue(QtUtils::toQString(settings_key), QtUtils::toQString(FileUtils::getDirectory(QtUtils::toIndString(file)))); // Store dir selected
 
 	return QtUtils::toStdString(file);
 }
@@ -5720,10 +5716,9 @@ int main(int argc, char *argv[])
 	s_system_palette = app.palette();
 	s_default_style_name = QApplication::style()->objectName();
 
-	{
-		QSettings startup_settings("Glare Technologies", "Cyberspace");
-		applyThemeFromSettings(startup_settings);
-	}
+	QSettings settings("Glare Technologies", "Cyberspace"); // Declared here so that it outlives the MainWindow.
+
+	applyThemeFromSettings(settings);
 
 	try
 	{
@@ -5896,13 +5891,13 @@ int main(int argc, char *argv[])
 			// We want to call connectToServer as quickly as possible to hide the latency of setting up the TLS connection to the server.
 			// So do the bare minimum of initialisation, call connectToServer, then do the reset (setting up UI etc.)
 
-			MainWindow mw(cyberspace_base_dir_path, appdata_path, parsed_args);
+			MainWindow mw(cyberspace_base_dir_path, appdata_path, parsed_args, &settings);
 			mw.minidump_sender = minidump_sender;
 
 			// If the user didn't explicitly specify a URL (e.g. on the command line), and there is a valid start location URL setting, use it.
 			if(!server_URL_explicitly_specified)
 			{
-				const std::string start_loc_URL_setting = QtUtils::toStdString(mw.settings->value(MainOptionsDialog::startLocationURLKey()).toString());
+				const std::string start_loc_URL_setting = QtUtils::toStdString(settings.value(MainOptionsDialog::startLocationURLKey()).toString());
 				if(!start_loc_URL_setting.empty())
 					server_URL = start_loc_URL_setting;
 			}
@@ -5962,7 +5957,7 @@ int main(int argc, char *argv[])
 
 			// Needs to be done before initialiseUI(), which constructs the GlWidget.
 			// Vsync is always off for --measure_gpu_times, so that the wall-clock frame time is how long a frame actually takes, and the GPU isn't left waiting on vsync.
-			GlWidget::setVSyncEnabled(!parsed_args.isArgPresent("--measure_gpu_times") && mw.settings->value(MainOptionsDialog::VSyncKey(), /*default val=*/true).toBool());
+			GlWidget::setVSyncEnabled(!parsed_args.isArgPresent("--measure_gpu_times") && settings.value(MainOptionsDialog::VSyncKey(), /*default val=*/true).toBool());
 
 			mw.initialiseUI();
 
@@ -5977,7 +5972,7 @@ int main(int argc, char *argv[])
 			}
 
 			mw.show(); // Calls glWidget->initializeGL() which initialises OpenGLEngine.
-			applyThemeFromSettings(*mw.settings); // Re-apply now that native windows exist, so title bar color updates on Windows.
+			applyThemeFromSettings(settings); // Re-apply now that native windows exist, so title bar color updates on Windows.
 
 			if(parsed_args.isArgPresent("--window_size"))
 			{

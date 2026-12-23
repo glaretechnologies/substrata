@@ -46,7 +46,7 @@ class MainWindow final : public QMainWindow, public PrintOutput, public UIInterf
 {
 	Q_OBJECT
 public:
-	MainWindow(const std::string& base_dir_path, const std::string& appdata_path, const ArgumentParser& args, QWidget* parent = 0);
+	MainWindow(const std::string& base_dir_path, const std::string& appdata_path, const ArgumentParser& args, QSettings* settings, QWidget* parent = 0); // settings must outlive the MainWindow.
 	~MainWindow();
 
 	void initialiseUI();
@@ -397,7 +397,7 @@ public:
 	Timer screenshot_loading_timer;
 
 	
-	QSettings* settings;
+	QSettings* settings; // Not owned
 	Reference<QSettingsStore> settings_store;
 
 	UserDetailsWidget* user_details;
