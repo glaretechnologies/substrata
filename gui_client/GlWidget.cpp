@@ -496,15 +496,6 @@ void GlWidget::initializeGL()
 			conPrint("Error: " + e.what());
 		}
 		
-		try
-		{
-			// opengl_engine->setSnowIceTexture(opengl_engine->getTexture(base_dir_path + "/resources/snow-ice-01-normal.png"));
-		}
-		catch(glare::Exception& e)
-		{
-			conPrint("Error: " + e.what());
-		}
-
 		if(bloom)
 			opengl_engine->getCurrentScene()->bloom_strength = 0.3f;
 
