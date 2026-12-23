@@ -40,6 +40,8 @@ public:
 
 	static const QString FOVKey() { return "setting/FOV"; } // Horizontal field of view in degrees.  NOTE: also read in GUIClient::applyFOVSetting().
 
+	static const QString VSyncKey() { return "setting/vsync"; } // NOTE: also read in SDLClient.cpp.
+
 	static const QString limitFPSKey() { return "setting/limit_FPS"; }
 
 	static const QString FPSLimitKey() { return "setting/FPS_limit"; }

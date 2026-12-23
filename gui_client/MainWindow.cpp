@@ -5896,9 +5896,6 @@ int main(int argc, char *argv[])
 			// We want to call connectToServer as quickly as possible to hide the latency of setting up the TLS connection to the server.
 			// So do the bare minimum of initialisation, call connectToServer, then do the reset (setting up UI etc.)
 
-			if(parsed_args.isArgPresent("--measure_gpu_times"))
-				GlWidget::setVSyncEnabled(false); // So that the wall-clock frame time is how long a frame actually takes, and the GPU isn't left waiting on vsync.
-
 			MainWindow mw(cyberspace_base_dir_path, appdata_path, parsed_args);
 			mw.minidump_sender = minidump_sender;
 
@@ -5962,6 +5959,10 @@ int main(int argc, char *argv[])
 					mw.gpu_time_measurement->setShaderAB(parsed_args.getArgStringValue("--ab_shader", 0), parsed_args.getArgStringValue("--ab_shader", 1), parsed_args.getArgStringValue("--ab_shader", 2),
 						/*num rounds=*/parsed_args.isArgPresent("--ab_rounds") ? parsed_args.getArgIntValue("--ab_rounds") : 3);
 			}
+
+			// Needs to be done before initialiseUI(), which constructs the GlWidget.
+			// Vsync is always off for --measure_gpu_times, so that the wall-clock frame time is how long a frame actually takes, and the GPU isn't left waiting on vsync.
+			GlWidget::setVSyncEnabled(!parsed_args.isArgPresent("--measure_gpu_times") && mw.settings->value(MainOptionsDialog::VSyncKey(), /*default val=*/true).toBool());
 
 			mw.initialiseUI();
 

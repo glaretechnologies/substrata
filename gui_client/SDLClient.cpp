@@ -528,7 +528,10 @@ int main(int argc, char** argv)
 #endif
 
 
-		// SDL_GL_SetSwapInterval(0); // Disable Vsync
+#if !EMSCRIPTEN
+		if(!settings_store->getBoolValue("setting/vsync", /*default value=*/true))
+			SDL_GL_SetSwapInterval(0); // Disable Vsync
+#endif
 
 		//SDL_SetHint("SDL_HINT_MOUSE_RELATIVE_WARP_MOTION", "true");
 

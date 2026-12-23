@@ -110,6 +110,16 @@
        </widget>
       </item>
       <item>
+       <widget class="QCheckBox" name="VSyncCheckBox">
+        <property name="toolTip">
+         <string>Synchronise drawing with the display refresh, to prevent tearing.  Limits the frame rate to the display refresh rate.</string>
+        </property>
+        <property name="text">
+         <string>VSync</string>
+        </property>
+       </widget>
+      </item>
+      <item>
        <widget class="QWidget" name="widget" native="true">
         <layout class="QFormLayout" name="formLayout">
          <property name="leftMargin">
@@ -198,7 +208,7 @@
       <item>
        <widget class="QLabel" name="graphicsRestartNoteLabel">
         <property name="text">
-         <string>Changes to MSAA, shadows, bloom and volumetric clouds apply after restarting Substrata.</string>
+         <string>Changes to MSAA, shadows, bloom, volumetric clouds and VSync apply after restarting Substrata.</string>
         </property>
         <property name="wordWrap">
          <bool>true</bool>
